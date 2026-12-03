@@ -54,10 +54,11 @@ def test_serialized_preset_options_reach_the_bridge_without_hidden_axis_override
         async with Client(instance) as client:
             await client.call_tool('list_techdraw_presets',{})
             await client.call_tool('create_techdraw_page',{})
-            await client.call_tool('create_techdraw_view',dict(page_name='Sheet',source_names=['Block'],view_preset='isometric'))
+            await client.call_tool('create_techdraw_view',dict(page_name='Sheet',source_names=['Block'],view_preset='isometric',line_width_mm=.5))
     asyncio.run(run())
     assert calls[0][0]=='list_techdraw_presets'
     assert calls[1][1]['template'] is None and calls[1][1]['preset'] is None
     assert calls[2][1]['view_preset']=='isometric' and calls[2][1]['direction'] is None
     assert calls[2][1]['scale'] is None
+    assert calls[2][1]['line_width_mm']==.5
     assert bridge_server._command_requires_gui_dispatch('list_techdraw_presets',{},SimpleNamespace())

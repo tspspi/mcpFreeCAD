@@ -24,13 +24,14 @@ def test_serialized_mcp_exposes_geometry_dimensions_and_annotations(server,monke
             assert dims.COMMANDS<=names
             result=(await client.call_tool('get_techdraw_view_geometry',dict(page_name='Sheet',view_name='Top'))).structured_content
             ref={key:result['geometry'][0][key] for key in ('name','reference_token')}
-            created=(await client.call_tool('create_techdraw_dimension',dict(page_name='Sheet',view_name='Top',references=[ref],dimension_type='DistanceX',upper_tolerance=.1,lower_tolerance=-.05))).structured_content
+            created=(await client.call_tool('create_techdraw_dimension',dict(page_name='Sheet',view_name='Top',references=[ref],dimension_type='DistanceX',upper_tolerance=.1,lower_tolerance=-.05,allow_unverified_presentation=True))).structured_content
             assert created['dimension']['value']==40. and not created['dimension']['arbitrary']
             note=(await client.call_tool('create_techdraw_annotation',dict(page_name='Sheet',text='Dimensions in mm.'))).structured_content
             assert note['annotation']=='WorkshopNote'
     asyncio.run(run())
     assert calls[1][1]['references']==[dict(name='Edge2',reference_token='a'*64)]
     assert calls[1][1]['upper_tolerance']==.1 and calls[1][1]['lower_tolerance']==-.05
+    assert calls[1][1]['allow_unverified_presentation'] is True
 
 
 def test_all_measured_drawing_operations_use_gui_dispatch_without_3d_autofit():

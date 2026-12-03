@@ -158,24 +158,40 @@ One distance to a centre is not necessarily sufficient to locate it in 2D.
 
 ### Threads and other symbols
 
-Use only the thread designation/class specified by the design. A plain-text
-thread note can communicate that designation, but does not supply missing
-conventional thread linework or a semantic thread dimension. Preserve the 3D
-model; drawing work does not authorize modelling a new hole or thread.
+Use only the thread designation/class specified by the design. Follow the
+[thread procedure](thread-specifications.md) to create a source-linked semantic
+annotation and its leader. Verify the approved nominal designation and the
+measured drill size separately. Conventional thread linework and thread tables
+require their own review. Preserve the underlying 3D model.
 
-Inspect the live tools for datum symbols, GD&T, hole
-callouts, BOMs and other forms. Report missing capabilities rather than
-substituting notes without explaining the limitation.
+Follow the [specification procedure](specifications.md) for native datum
+identifiers and the supported geometrical-tolerance frame subset. Identify the
+real source face, inspected projected edge and supporting size/TED dimensions;
+review the leader and datum triangle's actual attachment. Inspect tool coverage
+for specialist modifiers, datum targets, BOMs and other unsupported forms.
+Report missing capabilities explicitly.
 
 ## Apply tolerances and line conventions
 
 For the reviewed ISO 129-1:2018 base edition, use a decimal comma for fractional
 dimension and tolerance values. Confirm the governing edition and amendments
-before applying this presentation rule to another drawing contract. Check the actual exported labels: the host locale can
-produce decimal points despite an ISO dimension style. Do not change the host's
+before applying this presentation rule to another drawing contract. Inspect the exported
+labels for decimal points introduced by the target locale. Do not change the host's
 global locale or substitute arbitrary text for measured values just to make a
 label look correct. If the available renderer cannot produce the required
 presentation, report it as a remaining output-format limitation.
+
+For native FreeCAD 1.0.2 measured dimensions, decimal-marker selection comes
+from the renderer's default Qt locale. The dimension and page properties expose
+no per-object decimal-marker setting. `FormatSpec` controls numeric precision,
+prefixes and suffixes; it does not select the locale's decimal character.
+Check native decimal-marker readback when available and inspect fractional
+dimension and deviation labels in the actual export. Keep the measured numeric
+placeholder and raw geometry value intact. If the target marker conflicts with
+the required presentation, retain the checker's finding and report that drawing
+requirement as incomplete. This limitation also applies to the measured diameter
+portion of native hole callouts; custom semantic SVG text can use a separate
+explicit marker. Do not remove needed decimal places to conceal the conflict.
 
 Keep one lettering height for dimensions and their tolerances on a sheet.
 Dimension text must remain readable from the bottom or right and clear of all
@@ -184,6 +200,30 @@ extension line; do not accept a line through a dimensional value as cosmetic.
 Use matching, unambiguous cutting-plane and section identifiers and place the
 section identification above the resulting view. For hatching, use the same
 convention across cuts of one part and distinguish adjacent parts.
+
+Set section appearance explicitly when the drawing requires it. Discover
+installed identifiers in `list_techdraw_presets.section_hatch_patterns`.
+`create_techdraw_section_view` and section-only `update_techdraw_view` accept
+`cut_surface_display`, `hatch_pattern`, `hatch_scale`, `hatch_rotation_deg`,
+`hatch_line_width_mm` and `hatch_color`. Choose the required cut-material
+convention; color-filled or unfilled cuts require their own applicability
+review. For vector line hatching, select `pat_hatch` and an appropriate installed
+PAT identifier. The native pattern supplies its base direction/spacing;
+`hatch_rotation_deg` adds rotation and `hatch_scale` changes the pattern ratio.
+SVG hatching uses the selected SVG pattern's own stroke geometry, so explicit
+line width applies only to PAT hatching. Explicit hatch mode uses opaque black
+unless an RGB color is supplied. These settings apply across the section view;
+more detailed per-component/face conventions require separate support/review.
+
+Read `section_hatching` in page details after creating/updating and after
+saving/reopening. Verify the active native mode, pattern/resource, scale,
+rotation, color and PAT stroke weight. The legacy `HatchCutSurface` flag is
+obsolete on current targets and does not establish whether the section is
+hatched. Native configuration alone cannot prove visible hatch strokes. Export
+and inspect the actual sheet: cut material must use the intended convention,
+bores/voids must remain clear, and hatch angle, spacing and line weight must be
+readable at print scale. Inspect SVG hatch textures for resolution/appearance
+as well as their resource availability.
 
 Distinguish a feature's size from a location distance or angular relationship.
 A projected edge/vertex distance verifies nominal geometry; it does not define
@@ -204,7 +244,7 @@ specification rules. Use the appropriate current full specification when require
 Confirm the governing edition and amendments before using general-tolerance
 rules. Do not insert a tolerance class by default or silently migrate an
 existing dated requirement. Distinguish feature sizes, location distances and
-angular specifications; do not apply one tolerance table indiscriminately.
+angular specifications. Apply tolerance tables only within their approved scope.
 
 Keep visible, hidden, centre, dimension and section linework distinguishable.
 Choose consistent text height/arrows; verify readability at intended print size.

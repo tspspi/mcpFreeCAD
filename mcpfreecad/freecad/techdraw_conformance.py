@@ -108,7 +108,18 @@ def _placed_elements(page, dimensions):
     return placed
 
 
-def check_page(page, dimensions, view_extents=None, view_geometry=None, referenced_edges=None, view_vertices=None):
+def _circle_identity(edge):
+    """An exact projected alias, without merging nearby distinct features."""
+    if edge.get('curve')!='Circle':return None
+    center=edge.get('center_mm') or []
+    radius=edge.get('radius_mm')
+    if (len(center) not in (2,3) or any(type(value) not in (int,float) or not math.isfinite(value)
+            for value in (*center,radius)) or radius<=0):return None
+    return (*center,radius)
+
+
+def check_page(page, dimensions, view_extents=None, view_geometry=None, referenced_edges=None, view_vertices=None,
+        semantic_size_references=None, semantic_position_references=None, construction_graphic_references=None):
     """page: a page_details() payload. dimensions: dimension_details() payloads
     for every TechDraw::DrawViewDimension reported in page['views'].
 
@@ -134,7 +145,18 @@ def check_page(page, dimensions, view_extents=None, view_geometry=None, referenc
     with view_geometry and referenced_edges to additionally flag a circle
     whose centre is not on the view's own origin and whose centre vertex is
     not referenced by any dimension -- a feature with a stated size but no
-    stated location."""
+    stated location.
+
+    semantic_size_references / semantic_position_references: optional sets of
+    (view_name, edge_name) from successfully checked semantic objects. A measured
+    coordinate table can establish both; a finished thread specification or
+    conventional root arc establishes size/graphic coverage only. These credits
+    supplement dimensions and do not certify all-hole or manufacturing coverage.
+    The caller must omit invalid/stale objects; metadata presence is insufficient.
+    construction_graphic_references: checked construction arcs excluded from
+    independent circle-location advice. This does not credit the position of a
+    physical source circle, including one at the same centre with another radius.
+    """
     if len(page['views']) > MAX_PAGE_VIEWS or len(dimensions) > MAX_PAGE_VIEWS:
         raise ValueError('Drawing checks support at most 256 views/dimensions per page')
     findings = _Findings()
@@ -145,6 +167,9 @@ def check_page(page, dimensions, view_extents=None, view_geometry=None, referenc
     view_geometry = view_geometry or {}
     referenced_edges = referenced_edges or set()
     view_vertices = view_vertices or {}
+    semantic_size_references=set(semantic_size_references or ())
+    semantic_position_references=set(semantic_position_references or ())
+    construction_graphic_references=set(construction_graphic_references or ())
 
     positions = {}
     for view in page['views']:
@@ -157,7 +182,11 @@ def check_page(page, dimensions, view_extents=None, view_geometry=None, referenc
                 message=f'Views {", ".join(sorted(names))} share sheet position {position}. '
                     'Inspect the render and separate them unless this overlay is intentional.'))
 
-    for owner, scale in [('page', page['scale'])] + [(view['name'], view['scale']) for view in page['views']]:
+    # Symbol/annotation/leader scales are internal rendering conversions, not
+    # model projection ratios governed by the drawing-scale convention.
+    projected_types=('TechDraw::DrawViewPart','TechDraw::DrawViewSection','TechDraw::DrawViewDetail')
+    for owner, scale in [('page', page['scale'])] + [(view['name'], view['scale'])
+            for view in page['views'] if view['type'] in projected_types]:
         if not _is_preferred_scale(scale):
             findings.append(dict(check='non_preferred_scale', severity='info', owner=owner, scale=scale,
                 message=f"{owner}'s scale {scale:g}:1 is not one of the ISO 5455 preferred ratios."))
@@ -182,20 +211,26 @@ def check_page(page, dimensions, view_extents=None, view_geometry=None, referenc
     template = page.get('template') or {}
     editable_texts = template.get('editable_texts') or {}
     general_tolerance_stated = bool(editable_texts.get('general_tolerances'))
-    if general_tolerance_stated and any(not d.get('arbitrary') and not d.get('theoretical_exact') and
+    if general_tolerance_stated and any(not d.get('arbitrary') and not d.get('theoretical_exact') and d.get('dimension_role') != 'auxiliary' and
             d.get('upper_tolerance')==0 and d.get('lower_tolerance')==0 for d in dimensions):
         findings.append(dict(check='general_tolerance_scope_unverified',severity='warning',
             message='A general-tolerance note is present, but its applicability to each size, location distance, angle and other specification has not been established. Review the governing edition and feature-level scope; text in this field is not proof of tolerance coverage.'))
     if not general_tolerance_stated:
         for dimension in dimensions:
-            if (not dimension.get('arbitrary') and not dimension.get('theoretical_exact') and dimension.get('upper_tolerance') == 0 and
+            if (not dimension.get('arbitrary') and not dimension.get('theoretical_exact') and dimension.get('dimension_role') != 'auxiliary' and dimension.get('upper_tolerance') == 0 and
                     dimension.get('lower_tolerance') == 0):
                 findings.append(dict(check='undocumented_tolerance', severity='warning',
                     dimension=dimension['name'],
                     message=f"Dimension {dimension['name']} has no explicit tolerance and the sheet's "
                         "general_tolerances field is blank; its precision class is undefined."))
 
+    section_hatching_coverage={}
+    from . import techdraw_section_styles
     for view in page['views']:
+        if view['type']=='TechDraw::DrawViewSection':
+            coverage,section_findings=techdraw_section_styles.review(view)
+            section_hatching_coverage[view['name']]=coverage
+            for finding in section_findings:findings.append(finding)
         if view['type'] == 'TechDraw::DrawViewSection' and not view.get('section_symbol'):
             findings.append(dict(check='missing_section_symbol', severity='info', view=view['name'],
                 message=f"Section view {view['name']} has no SectionSymbol label."))
@@ -253,7 +288,7 @@ def check_page(page, dimensions, view_extents=None, view_geometry=None, referenc
                             f"area (x >= {title_x_low:g} mm, y <= {title_y_high:g} mm); move it or reduce its "
                             "scale if the rendered content actually overlaps. Verify the template layout."))
 
-    size_references = referenced_edges
+    size_references = set(referenced_edges)
     if dimensions:
         size_references = set()
         for dimension in dimensions:
@@ -276,6 +311,7 @@ def check_page(page, dimensions, view_extents=None, view_geometry=None, referenc
                         measured = abs(points[0][other]-points[1][other]) <= 1e-6
                 if measured:
                     size_references.add((ref['view'],names[0]))
+    size_references.update(semantic_size_references)
     for view_name, edges in view_geometry.items():
         by_size = {}
         for edge in edges:
@@ -291,16 +327,24 @@ def check_page(page, dimensions, view_extents=None, view_geometry=None, referenc
                 findings.append(dict(check='unreferenced_feature_size', severity='warning', view=view_name,
                     size_mm=size, edges=names,
                     message=f"{view_name} has a feature of size {size:g} mm ({', '.join(names)}) that no "
-                        "dimension directly references in this view. Review the feature's size coverage "
+                        "measured dimension or checked semantic specification covers in this view. Review the feature's size coverage "
                         "across all views; do not add a redundant dimension just to clear this warning."))
 
+    covered_positions={(view_name,identity) for view_name,edges in view_geometry.items() for edge in edges
+        if (view_name,edge['name']) in semantic_position_references
+        and (identity:=_circle_identity(edge)) is not None}
     for view_name, edges in view_geometry.items():
         vertices = view_vertices.get(view_name) or []
         seen_circles=set()
         for edge in edges:
             if edge.get('curve') != 'Circle':
                 continue
+            if (view_name,edge['name']) in construction_graphic_references:
+                continue
             center = edge.get('center_mm') or [0.0, 0.0]
+            if ((view_name,edge['name']) in semantic_position_references or
+                    (view_name,_circle_identity(edge)) in covered_positions):
+                continue
             key=(round(center[0],6),round(center[1],6),round(edge.get('radius_mm') or 0.,6))
             if key in seen_circles:continue
             seen_circles.add(key)
@@ -314,8 +358,9 @@ def check_page(page, dimensions, view_extents=None, view_geometry=None, referenc
                 findings.append(dict(check='unreferenced_feature_position', severity='warning', view=view_name,
                     edge=edge['name'], center_mm=[center[0], center[1]],
                     message=f"{view_name}'s circle {edge['name']} (centre {center[0]:g}, {center[1]:g}) is "
-                        "not on this view's own origin, and no dimension references its centre vertex "
-                        f"({', '.join(matches)}). Review its datum-based location dimensions across the sheet."))
+                        "not on this view's own origin, and neither a checked coordinate specification nor "
+                        f"a dimension referencing its centre vertex ({', '.join(matches)}) covers its location. "
+                        "Review its datum-based location dimensions across the sheet."))
 
     views_by_name = {view['name']: view for view in page['views']}
     dimension_views = {view['name']: view for view in page['views'] if view['type'] == 'TechDraw::DrawViewDimension'}
@@ -371,11 +416,12 @@ def check_page(page, dimensions, view_extents=None, view_geometry=None, referenc
                             "at similar offsets. Inspect their spans and labels; a shared baseline may be "
                             "intentional, so stagger only if it improves readability."))
 
-    from . import techdraw_dimension_layout, techdraw_measurement_checks
+    from . import techdraw_dimension_layout, techdraw_measurement_checks, techdraw_standard_checks
+    standard_review = techdraw_standard_checks.check_standard_rules(page,dimensions,findings.append,view_geometry,view_vertices)
     measurement_checks = techdraw_measurement_checks.check_measurements(dimensions,view_geometry,view_vertices,findings.append)
     dimension_layout = techdraw_dimension_layout.check_layout(page,dimensions,view_geometry,view_vertices,findings.append)
     return dict(
-        dimension_layout=dimension_layout,measurement_checks=measurement_checks,
+        dimension_layout=dimension_layout,measurement_checks=measurement_checks,standard_review=standard_review,
         conformance_certified=False,
         manufacturing_readiness='not_assessed',
         projected_view_count=sum(view['type'] in ('TechDraw::DrawViewPart','TechDraw::DrawViewSection','TechDraw::DrawViewDetail') for view in page['views']),
@@ -387,8 +433,14 @@ def check_page(page, dimensions, view_extents=None, view_geometry=None, referenc
         info_count=findings.counts['info'],
         findings_omitted=findings.omitted,
         feature_completeness_certified=False,
+        semantic_feature_coverage=dict(size_reference_count=len(semantic_size_references),
+            position_reference_count=len(semantic_position_references),
+            construction_graphic_position_exclusion_count=len(construction_graphic_references),
+            construction_graphic_position_exclusion_reason='caller_validated_construction_graphics',
+            feature_completeness_certified=False),
         datum_location_assessed=False,
         layout_bounds_estimated=True,
         blank_title_block_fields=sorted(key for key, value in editable_texts.items() if not value),
         vision_checklist=list(VISION_CHECKLIST),
+        section_hatching_coverage=section_hatching_coverage,
     )

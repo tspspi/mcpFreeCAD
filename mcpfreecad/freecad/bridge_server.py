@@ -2051,12 +2051,25 @@ def _cmd_new_document(command, params, App, Gui, Part, Sketcher):
 
 def _cmd_open_document(command, params, App, Gui, Part, Sketcher):
     path = str(Path(params["path"]).expanduser())
-    document = App.openDocument(path)
-    if document is None:
-        raise RuntimeError(f"Failed to open FreeCAD document at '{path}'")
-    if params.get("activate", True):
-        App.setActiveDocument(document.Name)
-        _maybe_bind_gui_document(Gui, document.Name)
+    gui_available=Gui is not None and bool(getattr(App,'GuiUp',False))
+    placement=nullcontext()
+    if gui_available:
+        from .techdraw_specifications import _explicit_placement
+        placement=_explicit_placement(App)
+    with placement:
+        # Restoring native QGI items can apply the interactive snap grid even
+        # before openDocument returns. Keep saved drawing coordinates intact.
+        document = App.openDocument(path)
+        if document is None:
+            raise RuntimeError(f"Failed to open FreeCAD document at '{path}'")
+        if params.get("activate", True):
+            App.setActiveDocument(document.Name)
+            _maybe_bind_gui_document(Gui, document.Name)
+        if gui_available and any(obj.TypeId=='TechDraw::DrawPage' for obj in document.Objects):
+            from PySide import QtCore
+            from .techdraw import _wait_for_projection
+            Gui.updateGui()
+            _wait_for_projection(QtCore,time.monotonic()+10.)
     return {
         "document": document.Name,
         "path": path,

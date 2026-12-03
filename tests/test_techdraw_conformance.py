@@ -95,6 +95,13 @@ def test_preferred_iso5455_scales_are_not_flagged(scale):
     assert not any(f['check'] == 'non_preferred_scale' for f in report['findings'])
 
 
+def test_internal_annotation_and_symbol_rendering_scales_are_not_model_projection_scales():
+    page=_page([_view('Symbol',type_id='TechDraw::DrawViewSymbol',scale=.000378),
+        _view('Note',type_id='TechDraw::DrawViewAnnotation',scale=1.5),
+        _view('Leader',type_id='TechDraw::DrawLeaderLine',scale=.25)])
+    assert not any(f['check']=='non_preferred_scale' for f in conformance.check_page(page,[])['findings'])
+
+
 @pytest.mark.parametrize('scale', [1.3, 3.0, 0.4, 7.0])
 def test_non_preferred_scales_are_flagged_as_informational_only(scale):
     report = conformance.check_page(_page([_view('Top', scale=scale)], scale=scale), [])
@@ -507,3 +514,137 @@ def test_split_circle_arcs_do_not_repeat_the_same_position_warning():
     vertices={'Top':[dict(name='Vertex0',point_mm=[10.,0,0])]}
     report=conformance.check_page(_page([_view('Top')]),[],view_geometry=geometry,view_vertices=vertices)
     assert len([f for f in report['findings'] if f['check']=='unreferenced_feature_position'])==1
+
+
+def _semantic_coverage_case():
+    geometry={'Top':[dict(name='Edge0',curve='Line',length_mm=10.,vertices_mm=[[0.,0.,0.],[10.,0.,0.]]),
+        _circle_edge('Edge1',[20.,25.,0.],radius_mm=3.4)]}
+    vertices={'Top':[_vertex('Vertex1',[20.,25.,0.])]}
+    dimensions=[dict(name='Length',type='Distance',value=10.,unit='mm',x_mm=0.,y_mm=-20.,
+        references=[dict(view='Top',names=['Edge0'])])]
+    return geometry,vertices,dimensions
+
+
+def test_checked_table_size_and_position_survive_an_unrelated_linear_dimension():
+    geometry,vertices,dimensions=_semantic_coverage_case()
+    geometry['Top'].append(_circle_edge('Edge2',[20.,25.,0.],radius_mm=3.4))
+    references={('Top','Edge1')}
+    report=conformance.check_page(_page([_view('Top')]),dimensions,view_geometry=geometry,
+        view_vertices=vertices,referenced_edges={('Top','Edge0')},
+        semantic_size_references=references,semantic_position_references=references)
+    assert not any(f['check'].startswith('unreferenced_feature_') for f in report['findings'])
+    assert not report['feature_completeness_certified']
+    assert not report['conformance_certified']
+
+
+def test_finished_thread_size_intent_does_not_supply_hole_location():
+    geometry,vertices,dimensions=_semantic_coverage_case()
+    report=conformance.check_page(_page([_view('Top')]),dimensions,view_geometry=geometry,
+        view_vertices=vertices,semantic_size_references={('Top','Edge1')})
+    assert not any(f['check']=='unreferenced_feature_size' for f in report['findings'])
+    assert any(f['check']=='unreferenced_feature_position' and f['edge']=='Edge1' for f in report['findings'])
+
+
+def test_checked_root_arc_is_a_graphic_while_its_unlocated_source_stays_warned():
+    geometry,vertices,dimensions=_semantic_coverage_case()
+    geometry['Top'].append(_circle_edge('RootArc',[20.,25.,0.],radius_mm=4.))
+    report=conformance.check_page(_page([_view('Top')]),dimensions,view_geometry=geometry,
+        view_vertices=vertices,semantic_size_references={('Top','Edge1'),('Top','RootArc')},
+        construction_graphic_references={('Top','RootArc')})
+    positions={f['edge'] for f in report['findings'] if f['check']=='unreferenced_feature_position'}
+    assert positions=={'Edge1'}
+    coverage=report['semantic_feature_coverage']
+    assert coverage['construction_graphic_position_exclusion_count']==1
+    assert coverage['position_reference_count']==0
+    assert not coverage['feature_completeness_certified']
+
+
+@pytest.mark.parametrize('covered',[False,True])
+def test_uncovered_or_stale_table_features_stay_visible(covered):
+    geometry,vertices,dimensions=_semantic_coverage_case()
+    geometry['Top'].append(_circle_edge('Edge2',[40.,25.,0.],radius_mm=4.))
+    vertices['Top'].append(_vertex('Vertex2',[40.,25.,0.]))
+    references={('Top','Edge1')} if covered else set()
+    report=conformance.check_page(_page([_view('Top')]),dimensions,view_geometry=geometry,
+        view_vertices=vertices,semantic_size_references=references,semantic_position_references=references)
+    sizes={name for f in report['findings'] if f['check']=='unreferenced_feature_size' for name in f['edges']}
+    positions={f['edge'] for f in report['findings'] if f['check']=='unreferenced_feature_position'}
+    assert 'Edge2' in sizes and 'Edge2' in positions
+    assert ('Edge1' in sizes)==(not covered)
+    assert ('Edge1' in positions)==(not covered)
+
+
+@pytest.mark.parametrize('center,radius', [([20.0000001,25.,0.],3.4),([20.,25.,0.0000001],3.4),([20.,25.,0.],3.4000001)])
+def test_nearby_distinct_circle_is_not_hidden_by_covered_projected_aliases(center,radius):
+    geometry,vertices,dimensions=_semantic_coverage_case()
+    geometry['Top'].append(_circle_edge('Edge2',center,radius_mm=radius))
+    vertices['Top'].append(_vertex('Vertex2',center))
+    report=conformance.check_page(_page([_view('Top')]),dimensions,view_geometry=geometry,
+        view_vertices=vertices,semantic_size_references={('Top','Edge1')},
+        semantic_position_references={('Top','Edge1')})
+    assert any(f['check']=='unreferenced_feature_position' and f['edge']=='Edge2' for f in report['findings'])
+
+
+def test_matching_projected_circles_on_other_views_do_not_inherit_coordinate_coverage():
+    geometry,vertices,dimensions=_semantic_coverage_case()
+    geometry['Other']=[_circle_edge('Edge1',[20.,25.,0.],radius_mm=3.4)]
+    vertices['Other']=[_vertex('Vertex1',[20.,25.,0.])]
+    report=conformance.check_page(_page([_view('Top'),_view('Other',x=100.)]),dimensions,
+        view_geometry=geometry,view_vertices=vertices,semantic_position_references={('Top','Edge1')})
+    assert any(f['check']=='unreferenced_feature_position' and f['view']=='Other' for f in report['findings'])
+
+
+@pytest.mark.parametrize('valid',[False,True])
+def test_backend_credits_only_successfully_checked_semantic_objects(monkeypatch,valid):
+    import json,sys
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from mcpfreecad.freecad import techdraw,techdraw_dimensions as dims,techdraw_hole_tables as tables
+    from mcpfreecad.freecad import techdraw_thread_callouts as threads,techdraw_thread_endviews as ends
+    monkeypatch.setitem(sys.modules,'TechDraw',SimpleNamespace())
+    geometry,vertices,dimensions=_semantic_coverage_case()
+    geometry['Top'] += [_circle_edge('Edge2',[40.,0.,0.],4.),_circle_edge('Edge3',[40.,0.,0.],5.),
+        _circle_edge('Edge4',[60.,0.,0.],6.)]
+    vertices['Top'] += [_vertex('Vertex2',[40.,0.,0.]),_vertex('Vertex4',[60.,0.,0.])]
+    top=SimpleNamespace(Name='Top')
+    dim=SimpleNamespace(Name='Length',References2D=[(top,['Edge0'])])
+    table=SimpleNamespace(Name='Table',MCPHoleTableJson=json.dumps(dict(view='Top',rows=[dict(reference='Edge1')])))
+    thread=SimpleNamespace(Name='Thread',MCPThreadCalloutJson='{}',MCPThreadEndviewJson='{}')
+    page=SimpleNamespace(Name='Sheet',TypeId='TechDraw::DrawPage',getAllViews=lambda:[top,dim,table,thread])
+    objects={obj.Name:obj for obj in (top,dim,table,thread,page)}
+    document=SimpleNamespace(Name='PartDocument',getObject=lambda name:objects.get(name))
+    payload=_page([_view('Top'),_view('Length',type_id='TechDraw::DrawViewDimension'),
+        _view('Table',type_id='TechDraw::DrawViewSpreadsheet'),_view('Thread',type_id='TechDraw::DrawViewAnnotation')])
+    monkeypatch.setattr(techdraw,'page_details',lambda *args:deepcopy(payload))
+    monkeypatch.setattr(dims,'prepare',lambda *args:None)
+    monkeypatch.setattr(dims,'dimension_details',lambda obj:deepcopy(dimensions[0]))
+    def geometry_page(document,page,view,kind,offset,limit):
+        rows=(geometry if kind=='edges' else vertices)[view.Name]
+        return dict(geometry=deepcopy(rows),returned=len(rows),has_more=False)
+    monkeypatch.setattr(dims,'geometry_page',geometry_page)
+    def checked_table(document,page,obj,emit):
+        if valid:return dict(view='Top',rows=[dict(reference='Edge1')],managed_objects=['Table'])
+        emit(dict(check='hole_table_stale_or_invalid',severity='error',message='Stale source fixture'))
+        return None
+    monkeypatch.setattr(tables,'check',checked_table)
+    monkeypatch.setattr(threads,'check',lambda *args:dict(annotation='Thread',view='Top',members=[dict(name='Edge2')]) if valid else None)
+    monkeypatch.setattr(ends,'check',lambda *args:dict(annotation='Thread',view='Top',root_arcs=['Edge3']) if valid else None)
+    observed={};original=conformance.check_page
+    def check_page(*args,**kwargs):
+        observed.update(kwargs)
+        return original(*args,**kwargs)
+    monkeypatch.setattr(conformance,'check_page',check_page)
+    report=techdraw.execute('check_techdraw_conformance',dict(page_name='Sheet',check_rendered_text=False),
+        SimpleNamespace(GuiUp=True),SimpleNamespace(),document)
+    assert observed['semantic_size_references']==({('Top','Edge1'),('Top','Edge2'),('Top','Edge3')} if valid else set())
+    assert observed['semantic_position_references']==({('Top','Edge1')} if valid else set())
+    assert observed['construction_graphic_references']==({('Top','Edge3')} if valid else set())
+    assert any(f['check']=='unreferenced_feature_size' and f['edges']==['Edge4'] for f in report['findings'])
+    assert any(f['check']=='unreferenced_feature_position' and f['edge']=='Edge4' for f in report['findings'])
+    if not valid:
+        assert any(f['check']=='unreferenced_feature_position' and f['edge']=='Edge1' for f in report['findings'])
+        assert any(f['check']=='hole_table_stale_or_invalid' for f in report['findings'])
+        assert any(f['check']=='unreferenced_feature_position' and f['edge']=='Edge3' for f in report['findings'])
+    else:
+        assert any(f['check']=='unreferenced_feature_position' and f['edge']=='Edge2' for f in report['findings'])
+        assert not any(f['check']=='unreferenced_feature_position' and f['edge']=='Edge3' for f in report['findings'])

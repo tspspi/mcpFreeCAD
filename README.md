@@ -11,7 +11,7 @@ The server is designed around a small Python bridge that is loaded into FreeCAD'
 - explicit model inspection via document tree, topology, sketch status, and sketch details tools
 - deferred bridge restart and listener recovery without recreating the GUI dispatcher
 - modeling support for Part primitives, PartDesign bodies/pads/pockets, spreadsheets, Draft arrays, and snapshots
-- dimensioned TechDraw sheets, sections, details, pitch circles, drawing validation and inline image/SVG/PDF delivery
+- dimensioned TechDraw sheets with section hatching, hole tables, thread callouts, datum and tolerance annotations, drawing validation, and inline PNG/SVG/PDF delivery
 - compact topology summaries and non-destructive assembly pose/clearance validation
 - reusable object library backed by BREP plus JSON metadata
 - optional workbench integration for helpers such as `freecad.gears`, Fasteners, Curves sketch-on-surface workflows, and A2plus assembly operations when available

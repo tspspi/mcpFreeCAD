@@ -240,7 +240,20 @@ def _register_tools(server: MCPServer, state: MCPFreeCADServerState) -> None:
         except BridgeError as exc:
             raise RuntimeError(str(exc)) from exc
 
+    from .techdraw_dimension_attachment_tools import register_techdraw_dimension_attachment_tools
+    from .techdraw_hole_table_tools import register_techdraw_hole_table_tools
+    from .techdraw_leader_tools import register_techdraw_leader_tools
+    from .techdraw_specification_tools import register_techdraw_specification_tools
+    from .techdraw_thread_endview_tools import register_techdraw_thread_endview_tools
+    from .techdraw_thread_tools import register_techdraw_thread_tools
     from .techdraw_tools import register_techdraw_tools
+
+    register_techdraw_dimension_attachment_tools(server, _checked_call)
+    register_techdraw_hole_table_tools(server, _checked_call)
+    register_techdraw_leader_tools(server, _checked_call)
+    register_techdraw_specification_tools(server, _checked_call)
+    register_techdraw_thread_endview_tools(server, _checked_call)
+    register_techdraw_thread_tools(server, _checked_call)
     register_techdraw_tools(server, _checked_call)
 
     from .material_tools import register_material_tools

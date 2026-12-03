@@ -16,6 +16,44 @@ from mcpfreecad.config.schema import Config
 from mcpfreecad.freecad import bridge_server, techdraw
 
 
+@pytest.mark.parametrize('source',[None,SimpleNamespace(Name='Coordinates')])
+def test_native_spreadsheet_single_source_link_is_read_without_iteration(source):
+    table=SimpleNamespace(Name='HoleTable',Label='Hole table',TypeId='TechDraw::DrawViewSpreadsheet',
+        X=100.,Y=100.,Scale=1.,State=[],Source=source)
+    page=SimpleNamespace(Name='Sheet',Label='Drawing',Template=None,Scale=1.,State=[],getAllViews=lambda:[table])
+    data=techdraw.page_details(SimpleNamespace(Name='PartDocument'),page)
+    assert data['views'][0]['sources']==([] if source is None else ['Coordinates'])
+
+
+def test_native_decimal_marker_readback_preserves_the_current_locale(monkeypatch):
+    import sys
+    locale=SimpleNamespace(decimalPoint=lambda:',')
+    monkeypatch.setitem(sys.modules,'PySide',SimpleNamespace(QtCore=SimpleNamespace(QLocale=lambda:locale)))
+    page=SimpleNamespace(Name='Sheet',Label='Drawing',Template=None,Scale=1.,State=[],getAllViews=lambda:[])
+    data=techdraw.page_details(SimpleNamespace(Name='PartDocument'),page)
+    assert data['native_decimal_marker']==','
+    assert data['native_decimal_marker_scope']=='target_default_qt_locale'
+    assert not data['per_dimension_decimal_marker_control_exposed']
+
+
+@pytest.mark.parametrize('command',['create_techdraw_view','update_techdraw_view'])
+@pytest.mark.parametrize('width',[True,'.5',0.,2.01])
+def test_visible_line_width_requires_explicit_bounded_numeric_input(command,width):
+    from mcp.server.mcpserver import MCPServer
+    from mcpfreecad.app.techdraw_tools import register_techdraw_tools
+    calls=[]
+    instance=MCPServer('line width validation')
+    register_techdraw_tools(instance,lambda *args,**kwargs:calls.append((args,kwargs)))
+    params=dict(page_name='Sheet',line_width_mm=width)
+    if command=='create_techdraw_view':params['source_names']=['Body']
+    else:params['view_name']='Top'
+    async def run():
+        async with Client(instance) as client:
+            assert (await client.call_tool(command,params)).is_error
+    asyncio.run(run())
+    assert not calls
+
+
 def preview(width=128, height=256):
     def chunk(kind, value):
         return struct.pack('>I',len(value))+kind+value+struct.pack('>I',zlib.crc32(kind+value))
@@ -200,7 +238,7 @@ def test_serialized_mcp_exposes_view_update_section_detail_and_export(server,mon
             names={tool.name for tool in (await client.list_tools()).tools}
             assert {'update_techdraw_view','create_techdraw_section_view','create_techdraw_detail_view',
                 'export_techdraw_drawing'} <= names
-            await client.call_tool('update_techdraw_view',dict(page_name='Sheet',view_name='Top',scale=2.))
+            await client.call_tool('update_techdraw_view',dict(page_name='Sheet',view_name='Top',scale=2.,line_width_mm=.35))
             await client.call_tool('create_techdraw_section_view',dict(page_name='Sheet',base_view_name='Top',
                 section_normal=[1.,0.,0.],section_origin=[0.,0.,0.]))
             await client.call_tool('create_techdraw_detail_view',dict(page_name='Sheet',base_view_name='Top',
@@ -212,6 +250,7 @@ def test_serialized_mcp_exposes_view_update_section_detail_and_export(server,mon
     assert names==['update_techdraw_view','create_techdraw_section_view','create_techdraw_detail_view',
         'export_techdraw_drawing']
     assert calls[0][1]['scale']==2. and calls[0][1]['x_mm'] is None and calls[0][1]['direction'] is None
+    assert calls[0][1]['line_width_mm']==.35
     assert calls[1][1]['section_normal']==[1.,0.,0.] and calls[1][1]['section_direction']=='Right'
     assert calls[2][1]['anchor_point_mm']==[10.,20.] and calls[2][1]['radius_mm']==5.
     assert calls[3][1]['format']=='svg'

@@ -1,13 +1,13 @@
 ---
 name: freecad-mcp-techdraw
-description: Create and revise technical drawings of existing FreeCAD models through mcpfreecad, with measured dimensions, annotations, sections, details and visual review for documentation or workshop use. Use metric DIN/ISO conventions by default and ANSI/ASME when explicitly requested. Do not use for CAM programming or changes to the underlying 3D design.
+description: Create and revise technical drawings of existing FreeCAD models through mcpfreecad, with measured dimensions, annotations, sections, details and visual review for documentation or workshop use. Use metric DIN/ISO conventions by default and ANSI/ASME when explicitly requested. Use the design skill for changes to the underlying 3D model.
 ---
 
 # FreeCAD MCP TechDraw
 
 Use the live MCP tools to make a drawing from an existing model. Preserve the
-model; changes to the part itself belong to `freecad-mcp-design`. Read
-[operating rules](references/operating-rules.md) for operating scope.
+model. Use [the design skill](../freecad-mcp-design/SKILL.md) for changes to
+the part itself.
 
 ## Procedure
 
@@ -22,6 +22,8 @@ model; changes to the part itself belong to `freecad-mcp-design`. Read
    intermediate Boolean results. Give independent parts their own drawings;
    do not turn a multi-part file into an unexplained combined part drawing.
    Read [drawing rules](references/drawing-rules.md) before selecting views.
+   Follow [standardized drawing review](references/standardized-review.md) for
+   dimension roles, repeated features and specification consistency.
 3. Create a sheet with `create_techdraw_page`. Its default is A4 portrait.
    Choose either a named `preset` or an installed `template`. Fill known title
    fields at creation; leave unknown specifications deliberately blank.
@@ -51,11 +53,39 @@ model; changes to the part itself belong to `freecad-mcp-design`. Read
    `font_size_mm` when needed for legibility and check it at print size.
    For circular patterns follow the
    [pitch-circle procedure](references/drawing-rules.md#pitch-circles).
+   Use `dimension_role="auxiliary"` for informative repeated dimensions and
+   `dimension_role="theoretically_exact"` for framed theoretical dimensions
+   justified by the specification. Keep zero individual deviations on these
+   tool-supported roles; the frame does not establish a datum or geometrical
+   tolerance requirement. Read back the role and inspect its exported marks.
+   For repeated holes use `create_techdraw_hole_callout` with every intended
+   inspected full circle. Confirm quantity and diameter. A blind callout needs
+   a measured depth dimension of the same source part and an explicit design
+   source identifying entry face/direction. Through termination also needs
+   explicit design intent. Inspect the section to verify that intent against
+   the solid. Regenerate a callout after source/depth changes; generic dimension
+   edits preserve placement/style/limits but refuse callout format/role changes.
+   For coordinate-based hole locations follow
+   [hole coordinate tables](references/hole-coordinate-tables.md). Indicate the
+   inspected origin and positive axes on the view, associate each row with its
+   visible identifier, and verify unscaled X/Y values and diameters against the
+   source part. Keep datum/tolerance and selection-completeness review explicit.
+   For approved thread requirements follow
+   [thread specifications](references/thread-specifications.md); provide nominal
+   intent explicitly and retain its distinction from the measured drill size.
+   For datums and geometrical tolerances follow
+   [source-linked specifications](references/specifications.md). Identify the
+   actual source face and the correct surface/derived-feature association.
+   Add source-linked leaders for thread notes and surface tolerance frames.
+   Use checked measured-diameter continuations for cylindrical datums and
+   derived-axis frames. Confirm each connection in the rendered image.
 7. Add sections/details where necessary. Section normal/origin are model-space
    3D values; a detail anchor/radius use unscaled projected-view millimetres.
    Give each a distinct sheet position and check the resulting geometry.
    Edit views with `update_techdraw_view` and dimensions with
    `update_techdraw_dimension`; preserve valid geometry references.
+   Correct captions and notes with `update_techdraw_annotation` in place; keep
+   approved specification text and retain the existing view hierarchy.
 8. Enable view frames with `set_techdraw_view_frames(enabled=true)` only when
    needed for selection/editing. When edits finish, disable them with
    `set_techdraw_view_frames(enabled=false)` and confirm `show_frames=false`
@@ -64,6 +94,9 @@ model; changes to the part itself belong to `freecad-mcp-design`. Read
    rendered-text checking, inspect coverage/skipped cases and resolve errors.
    Then call `render_techdraw_page` and inspect
    the returned MCP image. Follow [validation and correction](references/conformance-checks.md).
+   Request close inspection with `region_mm=[x,y,width,height]` in sheet
+   millimetres from the bottom-left. Check the overview as well as detailed
+   labels, tolerances, callout symbols and section geometry at print scale.
    Heuristic warnings are prompts for review, not instructions to add dimensions
    or move geometry blindly. Correct actual defects, recheck affected features
    and repeat the visual review. Report missing coverage explicitly.

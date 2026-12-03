@@ -111,7 +111,7 @@ def analyze_svg(svg_bytes, font_metrics=None):
         raise ValueError('Expected an SVG document')
     from . import techdraw_svg_lines
     boxes = []; quads = []; gaps = set(); nodes = 0
-    strokes = []; line_gaps = set(); measured_labels = 0
+    strokes = []; curves = []; line_gaps = set(); measured_labels = 0
     stack = [(root,IDENTITY,{},0)]
     while stack:
         node,parent,style,depth = stack.pop(); nodes += 1
@@ -134,15 +134,20 @@ def analyze_svg(svg_bytes, font_metrics=None):
             gaps.add('unsupported_transform'); continue
         if name=='svg' and node is not root:
             gaps.add('nested_svg_viewport_not_resolved'); continue
-        raw_segments,line_gap = techdraw_svg_lines.segments(node,current)
+        raw_segments,raw_curves,line_gap = techdraw_svg_lines.extract(node,current)
         if line_gap:line_gaps.add(line_gap)
         for first,second in raw_segments:
-            if len(strokes)>=techdraw_svg_lines.MAX_SEGMENTS:
+            if len(strokes)+len(curves)>=techdraw_svg_lines.MAX_SEGMENTS:
                 line_gaps.add('line_segment_limit');break
             a,b=_apply_matrix(matrix,*first),_apply_matrix(matrix,*second)
             if not all(math.isfinite(v) for point in (a,b) for v in point):
                 line_gaps.add('nonfinite_line_geometry');continue
             if a!=b:strokes.append((a,b))
+        for curve in raw_curves:
+            if len(strokes)+len(curves)>=techdraw_svg_lines.MAX_SEGMENTS:
+                line_gaps.add('line_segment_limit');break
+            try:curves.append(techdraw_svg_lines.transform_curve(curve,matrix))
+            except (ValueError,TypeError,OverflowError):line_gaps.add('nonfinite_curve_geometry')
         if name=='text':
             text = ''.join(node.itertext()).strip()
             if not text:
@@ -206,7 +211,7 @@ def analyze_svg(svg_bytes, font_metrics=None):
     def emit_line(finding):
         if len(findings)<MAX_FINDINGS:findings.append(finding)
         else:line_gaps.add('text_line_finding_limit')
-    line_geometry=techdraw_svg_lines.check(boxes,strokes,line_gaps,emit_line,quads=quads)
+    line_geometry=techdraw_svg_lines.check(boxes,strokes,line_gaps,emit_line,quads=quads,curves=curves)
     line_geometry['glyph_metrics_measured'] = bool(boxes) and measured_labels==len(boxes)
     return dict(findings=findings,line_geometry=line_geometry,coverage_complete=not gaps,coverage_gaps=sorted(gaps),
         labels_checked=len(boxes),pair_tests=pairs,glyph_metrics_measured=bool(boxes) and measured_labels==len(boxes),
