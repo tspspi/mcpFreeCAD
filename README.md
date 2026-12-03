@@ -15,9 +15,14 @@ The server is designed around a small Python bridge that is loaded into FreeCAD'
 - compact topology summaries and non-destructive assembly pose/clearance validation
 - reusable object library backed by BREP plus JSON metadata
 - optional workbench integration for helpers such as `freecad.gears`, Fasteners, Curves sketch-on-surface workflows, and A2plus assembly operations when available
+- optional OpticsWorkbench ray tracing, optical material models and inline viewport images
+- native CAD material cards and per-solid assignments
 - remote snapshot retrieval through authenticated URLs or tokenized snapshot download URLs
 
-For LLM-facing operating guidance, see [the design skill](skill/freecad-mcp-design/SKILL.md) and [the TechDraw skill](skill/freecad-mcp-techdraw/SKILL.md).
+For LLM-facing operating guidance, see the [design](skill/freecad-mcp-design/SKILL.md),
+[TechDraw](skill/freecad-mcp-techdraw/SKILL.md), and [Optics](skill/freecad-mcp-optics/SKILL.md) skills.
+
+See [Optics Workbench support](docs/optics.md) and [CAD material assignments](docs/materials.md) for tool details.
 
 ## Further Information
 

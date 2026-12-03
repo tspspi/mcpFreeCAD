@@ -28,6 +28,10 @@ class FreeCADBridgeClient:
         request = urllib.request.Request(f"{self.base_url}/status", method="GET")
         return self._json_request(request)
 
+    def optics_capabilities(self) -> Dict[str, Any]:
+        """Probe Optics support through the authenticated target bridge."""
+        return self.call("get_optics_capabilities")
+
     def call(self, command: str, **params: Any) -> Dict[str, Any]:
         body = json.dumps(make_request(command, **params)).encode("utf-8")
         request = urllib.request.Request(

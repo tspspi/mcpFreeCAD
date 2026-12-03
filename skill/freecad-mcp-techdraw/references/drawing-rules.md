@@ -169,8 +169,9 @@ substituting notes without explaining the limitation.
 
 ## Apply tolerances and line conventions
 
-For ISO dimension presentation, use a decimal comma for fractional dimension
-and tolerance values. Check the actual exported labels: the host locale can
+For the reviewed ISO 129-1:2018 base edition, use a decimal comma for fractional
+dimension and tolerance values. Confirm the governing edition and amendments
+before applying this presentation rule to another drawing contract. Check the actual exported labels: the host locale can
 produce decimal points despite an ISO dimension style. Do not change the host's
 global locale or substitute arbitrary text for measured values just to make a
 label look correct. If the available renderer cannot produce the required

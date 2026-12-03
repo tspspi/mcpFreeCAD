@@ -1,5 +1,6 @@
 """CLI entrypoint and MCPServer runners for the mcpfreecad MCP server."""
 
+import asyncio
 import importlib.util
 import base64
 import logging
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Optional
 
 from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 
 from mcpfreecad.bridge.client import BridgeError, FreeCADBridgeClient
@@ -165,6 +167,26 @@ def _apply_new_config_to_state(state: MCPFreeCADServerState, new_config: Config)
     state.stdio_key = stdio_key
 
 
+class _OpticsAwareMCPServer(MCPServer):
+    def __init__(self, *args, optics_commands, **kwargs):
+        self._optics_commands = optics_commands
+        super().__init__(*args, **kwargs)
+
+    async def list_tools(self):
+        from .optics_tools import TOOL_NAMES
+
+        tools = await super().list_tools()
+        supported = await asyncio.to_thread(self._optics_commands)
+        return [tool for tool in tools if tool.name not in TOOL_NAMES or tool.name in supported]
+
+    async def call_tool(self, name, arguments, context=None):
+        from .optics_tools import TOOL_NAMES
+
+        if name in TOOL_NAMES and name not in await asyncio.to_thread(self._optics_commands):
+            raise ToolError("Optics tool is unavailable on the target FreeCAD bridge")
+        return await super().call_tool(name, arguments, context)
+
+
 def _build_fastmcp_server(config: Config) -> tuple[MCPServer, MCPFreeCADServerState]:
     state = MCPFreeCADServerState(config=config, stdio_key=_build_stdio_key_config(config))
 
@@ -172,9 +194,17 @@ def _build_fastmcp_server(config: Config) -> tuple[MCPServer, MCPFreeCADServerSt
     async def lifespan(app: MCPServer):
         yield state
 
-    server = MCPServer(
+    from .optics_tools import target_commands
+
+    def optics_commands():
+        bridge = state.config.bridge
+        probe_config = bridge.model_copy(update={"timeout_seconds": min(bridge.timeout_seconds, 5.0)})
+        return target_commands(FreeCADBridgeClient(probe_config))
+
+    server = _OpticsAwareMCPServer(
         "mcpfreecad",
         lifespan=lifespan,
+        optics_commands=optics_commands,
     )
     _register_tools(server, state)
     return server, state
@@ -212,6 +242,12 @@ def _register_tools(server: MCPServer, state: MCPFreeCADServerState) -> None:
 
     from .techdraw_tools import register_techdraw_tools
     register_techdraw_tools(server, _checked_call)
+
+    from .material_tools import register_material_tools
+    from .optics_tools import register_optics_tools
+
+    register_material_tools(server, _checked_call)
+    register_optics_tools(server, _checked_call)
 
     @server.tool(name="bridge_status", description="Return connectivity and status details for the current FreeCAD bridge.")
     def bridge_status(ctx: Context = None):

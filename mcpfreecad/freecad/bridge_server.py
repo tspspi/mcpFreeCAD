@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 
 from mcpfreecad.workbenches import discover_helper_specs
+from . import cad_materials, optics
+from .bridge_socket_io import ResponseWriter, prepare_socket, send_bytes
 
 _bridge_state = globals().get("_bridge_state") or {
     "server": None,
@@ -573,6 +575,8 @@ def _status_payload() -> Dict[str, Any]:
     del Part, Sketcher
     helpers = [spec.to_dict() for spec in discover_helper_specs()]
     helpers.sort(key=lambda entry: entry["name"])
+    optional_workbenches = _optional_workbench_support()
+    optional_workbenches["optics"] = optics.capabilities(App, Gui)
     return {
         "running": True,
         "freecad_version": App.Version(),
@@ -580,7 +584,7 @@ def _status_payload() -> Dict[str, Any]:
         "gui_available": Gui is not None,
         "active_document": _current_active_document_name(App),
         "helpers": helpers,
-        "optional_workbenches": _optional_workbench_support(),
+        "optional_workbenches": optional_workbenches,
     }
 
 
@@ -888,6 +892,15 @@ def _a2plus_constraint_by_name(document, constraint_name: str):
 
 def _execute_command_impl(command: str, params: Dict[str, Any]) -> Dict[str, Any]:
     App, Gui, Part, Sketcher = _require_freecad_modules()
+    if command == "get_optics_capabilities":
+        return optics.capabilities(App, Gui)
+    if command in optics.COMMANDS:
+        document = None if command == "list_optics_materials" else _active_document(App, params.get("document_name"))
+        return optics.execute(command, params, App, Gui, document)
+    if command in cad_materials.COMMANDS:
+        document = _active_document(App, params.get("document_name"))
+        return cad_materials.execute(command, params, App, Gui, document)
+
     from . import techdraw, techdraw_dimensions
     if command in techdraw.COMMANDS or command in techdraw_dimensions.COMMANDS:
         document = None if command in ('list_techdraw_presets','list_techdraw_templates') else _active_document(App,params.get('document_name'))
@@ -910,6 +923,12 @@ def _execute_command(command: str, params: Dict[str, Any]) -> Dict[str, Any]:
 
 class _BridgeHandler(BaseHTTPRequestHandler):
     server_version = "FreeCADBridge/0.1"
+
+    def setup(self):
+        super().setup()
+        if self.wbufsize == 0:
+            self.wfile.close()
+            self.wfile = ResponseWriter(self.connection)
 
     def _json_response(self, status: int, payload: Dict[str, Any]):
         body = json.dumps(payload).encode("utf-8")
@@ -2712,7 +2731,7 @@ _CAD_COMMAND_HANDLERS = {
     'isolate_objects': _cmd_isolate_objects,
 }
 
-_CAD_AUTOFIT_COMMANDS = frozenset(['create_body', 'create_primitive', 'create_parametric_primitive', 'create_draft_array', 'create_sketch', 'create_sketch_on_surface', 'attach_sketch_to_face', 'add_sketch_constraint', 'delete_sketch_constraint', 'set_constraint_expression', 'dimension_rectangle_sketch', 'dimension_circle_sketch', 'set_sketch_expression', 'extrude_sketch', 'create_pad', 'create_pocket', 'sweep_profile', 'set_spreadsheet_cells', 'import_a2plus_part', 'create_a2plus_constraint', 'delete_a2plus_constraint', 'update_a2plus_constraint', 'import_library_object', 'run_helper'])
+_CAD_AUTOFIT_COMMANDS = frozenset(['create_optics_ray', 'create_optics_element', 'trace_optics_rays', 'create_body', 'create_primitive', 'create_parametric_primitive', 'create_draft_array', 'create_sketch', 'create_sketch_on_surface', 'attach_sketch_to_face', 'add_sketch_constraint', 'delete_sketch_constraint', 'set_constraint_expression', 'dimension_rectangle_sketch', 'dimension_circle_sketch', 'set_sketch_expression', 'extrude_sketch', 'create_pad', 'create_pocket', 'sweep_profile', 'set_spreadsheet_cells', 'import_a2plus_part', 'create_a2plus_constraint', 'delete_a2plus_constraint', 'update_a2plus_constraint', 'import_library_object', 'run_helper'])
 
 
 def _execute_command_with_cad_view(command: str, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -2766,13 +2785,14 @@ class _BridgeHTTPServer(ThreadingHTTPServer):
 
     def get_request(self):
         request, address = super().get_request()
+        prepare_socket(request)
         request.settimeout(30.0)
         return request, address
 
     def process_request(self, request, address):
         if not self._worker_slots.acquire(blocking=False):
             try:
-                request.sendall(b'HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n')
+                send_bytes(request, b'HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n')
             finally:
                 self.shutdown_request(request)
             return

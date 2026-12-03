@@ -11,6 +11,10 @@ Read `references/LLM_USAGE.md` when tool details, supported helpers, assembly op
 
 ## Operating priorities
 
+For physical material requirements on individual solids, follow the
+[material assignment procedure](references/materials.md). Use the
+[Optics skill](../freecad-mcp-optics/SKILL.md) when the model also needs ray tracing.
+
 Apply these priorities in order:
 
 1. Mechanical correctness and assemblability.
