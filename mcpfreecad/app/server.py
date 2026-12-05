@@ -262,6 +262,9 @@ def _register_tools(server: MCPServer, state: MCPFreeCADServerState) -> None:
     register_material_tools(server, _checked_call)
     register_optics_tools(server, _checked_call)
 
+    from .volume_mesh_tools import register_volume_mesh_tools
+    register_volume_mesh_tools(server, _checked_call, _key_config)
+
     @server.tool(name="bridge_status", description="Return connectivity and status details for the current FreeCAD bridge.")
     def bridge_status(ctx: Context = None):
         try:

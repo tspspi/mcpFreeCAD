@@ -17,12 +17,13 @@ The server is designed around a small Python bridge that is loaded into FreeCAD'
 - optional workbench integration for helpers such as `freecad.gears`, Fasteners, Curves sketch-on-surface workflows, and A2plus assembly operations when available
 - optional OpticsWorkbench ray tracing, optical material models and inline viewport images
 - native CAD material cards and per-solid assignments
+- tetrahedral FEM volume meshes with named boundary regions, quality checks, and native ZIP/CalculiX export
 - remote snapshot retrieval through authenticated URLs or tokenized snapshot download URLs
 
 For LLM-facing operating guidance, see the [design](skill/freecad-mcp-design/SKILL.md),
 [TechDraw](skill/freecad-mcp-techdraw/SKILL.md), and [Optics](skill/freecad-mcp-optics/SKILL.md) skills.
 
-See [Optics Workbench support](docs/optics.md) and [CAD material assignments](docs/materials.md) for tool details.
+See [FEM volume meshes](docs/fem-volume-mesh.md), [Optics Workbench support](docs/optics.md) and [CAD material assignments](docs/materials.md) for tool details.
 
 ## Further Information
 

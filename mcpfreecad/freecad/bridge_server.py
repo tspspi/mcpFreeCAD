@@ -69,7 +69,8 @@ class _BridgeDispatcher:
 
             def _dispatch(self, command, params, result_queue):
                 try:
-                    result_queue.put(("ok", _execute_command_with_cad_view(command, params)))
+                    result = command() if callable(command) else _execute_command_with_cad_view(command, params)
+                    result_queue.put(("ok", result))
                 except Exception as exc:
                     result_queue.put(("error", exc))
 
@@ -913,9 +914,14 @@ def _execute_command_impl(command: str, params: Dict[str, Any]) -> Dict[str, Any
 
 def _execute_command(command: str, params: Dict[str, Any]) -> Dict[str, Any]:
     App, Gui, Part, Sketcher = _require_freecad_modules()
-    del Part, Sketcher
+    del Sketcher
+
+    from ..volume_mesh import bridge as mesh_bridge
 
     dispatcher = _bridge_state.get("dispatcher")
+    if command in mesh_bridge.COMMANDS:
+        return mesh_bridge.execute_bridge(command, params, App, Part, dispatcher,
+                                          lambda name: _active_document(App, name))
     if dispatcher is not None and bool(getattr(App, "GuiUp", False)) and _command_requires_gui_dispatch(command, params, Gui):
         return dispatcher.call(command, params)
     return _execute_command_with_cad_view(command, params)
