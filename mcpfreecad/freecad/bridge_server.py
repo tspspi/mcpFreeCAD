@@ -917,11 +917,15 @@ def _execute_command(command: str, params: Dict[str, Any]) -> Dict[str, Any]:
     del Sketcher
 
     from ..volume_mesh import bridge as mesh_bridge
+    from ..fem import bridge as fem_bridge
 
     dispatcher = _bridge_state.get("dispatcher")
     if command in mesh_bridge.COMMANDS:
         return mesh_bridge.execute_bridge(command, params, App, Part, dispatcher,
                                           lambda name: _active_document(App, name))
+    if command in fem_bridge.COMMANDS:
+        return fem_bridge.execute(command, params, App, dispatcher,
+                                  lambda name: _active_document(App, name), Gui)
     if dispatcher is not None and bool(getattr(App, "GuiUp", False)) and _command_requires_gui_dispatch(command, params, Gui):
         return dispatcher.call(command, params)
     return _execute_command_with_cad_view(command, params)

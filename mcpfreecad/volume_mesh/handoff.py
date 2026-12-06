@@ -30,6 +30,19 @@ class NativeMesh:
     elements: array
     boundary: dict[str, array]
 
+    @property
+    def node_count(self):
+        return self.manifest['nodes']['count']
+
+    @property
+    def element_width(self):
+        return len(self.elements) // self.manifest['elements']['count']
+
+    @property
+    def material_runs(self):
+        return tuple((record['name'], record['first_element'], record['count'])
+                     for record in self.manifest['material_regions'])
+
     def region_sides(self, name):
         """Yield (element, local side) pairs for a saved analysis region."""
         for member in self.manifest.get('analysis_regions', {})[name]:

@@ -46,6 +46,10 @@ def main():
     curved.Shape = enclosure.cut(Part.makeSphere(4).transformGeometry(transform))
     rounded = document.addObject("Part::Feature", "CurvedEnclosure")
     rounded.Shape = Part.makeSphere(4).cut(Part.makeSphere(2).transformGeometry(transform))
+    beam = document.addObject("Part::Feature", "ReferenceBeam")
+    beam.Shape = Part.makeBox(3, 2, 2)
+    study_beam = document.addObject('Part::Box', 'Beam')
+    study_beam.Length, study_beam.Width, study_beam.Height = 3, 2, 2
     document.recompute()
     if ccx := os.environ.get("MCPFREECAD_FEM_TEST_CCX"):
         preferences = App.ParamGet("User parameter:BaseApp/Preferences/Mod/Fem/Ccx")

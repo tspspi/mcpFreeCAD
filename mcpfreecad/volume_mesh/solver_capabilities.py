@@ -1,5 +1,6 @@
 """Capability providers for external FEM solver adapters."""
 
+import os
 from shutil import which
 
 
@@ -20,15 +21,16 @@ def external_solvers(app):
     return [dict(probe(app), id=solver_id) for solver_id, probe in _providers.items()]
 
 
-def _freecad_preference_probe(group, executable, use_default, binary_key, formats, fields):
+def _freecad_preference_probe(group, executable, use_default, binary_key, formats, fields, execution=False):
     def probe(app):
         preferences = app.ParamGet(_FEM_PREFERENCES + group)
         binary = (executable if preferences.GetBool(use_default, True)
                   else preferences.GetString(binary_key, ''))
-        return {'detected': bool(binary and which(binary)), 'mesh_formats': list(formats),
+        detected = bool(binary and which(binary))
+        return {'detected': detected, 'mesh_formats': list(formats),
                 'study_families': list(fields),
                 'typical_result_fields': {family: list(quantities) for family, quantities in fields.items()},
-                'mcp_execution_available': False}
+                'mcp_execution_available': bool(execution and detected and os.name == 'posix' and which('python3'))}
     return probe
 
 
@@ -37,7 +39,7 @@ _structural_thermal_fields = {
     'thermal': ('temperature', 'heat_flux'),
 }
 register_external_solver('calculix', _freecad_preference_probe(
-    'Ccx', 'ccx', 'UseStandardCcxLocation', 'ccxBinaryPath', ('calculix',), _structural_thermal_fields,
+    'Ccx', 'ccx', 'UseStandardCcxLocation', 'ccxBinaryPath', ('calculix',), _structural_thermal_fields, True,
 ))
 register_external_solver('elmer', _freecad_preference_probe(
     'Elmer', 'ElmerSolver', 'UseStandardElmerLocation', 'elmerBinaryPath', (), {

@@ -86,7 +86,7 @@ Read the desired entry in `artifacts` in the tool result. Use `read_fem_mesh_chu
 
 For CalculiX, save the resulting bytes as an `.inp` include. The `calculix` result maps material regions onto element sets and CAD faces and analysis regions onto element surfaces and node sets. Use those returned names when setting materials, loads, and boundary conditions in the analysis deck. Use consistent units throughout the deck. Exported coordinates are in millimetres.
 
-Use `get_fem_mesh_capabilities` to check solver detection on the target FreeCAD host. In the mesh release, an external solver can consume exported files. The response separately indicates whether this MCP server can execute that solver.
+Use `get_fem_mesh_capabilities` to check solver detection on the target FreeCAD host. An external solver can consume exported files. See [FEM analyses](fem-mcp-api.md) for CalculiX execution through MCP. The response separately indicates whether this MCP server can execute that solver.
 Solver adapters register availability probes at startup. The `external_solvers` array is generated from those registrations. Use each record's `id` and capability fields to interpret it.
 
 ## Native mesh contract v1

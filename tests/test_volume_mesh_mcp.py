@@ -16,6 +16,8 @@ import pytest
 
 from mcpfreecad.app import server as app
 from mcpfreecad.config.schema import Config
+from mcpfreecad.fem.contracts import ANALYSIS_SCHEMA
+from mcpfreecad.fem.results import read_result
 from mcpfreecad.volume_mesh.handoff import read_native
 
 
@@ -208,3 +210,60 @@ async def exercise_mesh(server, state, directory):
                 }))
         finally:
             state.stdio_key = original
+        solvers = _result(await client.call_tool('get_fem_solver_capabilities', {}))['solvers']
+        calculix = next(item for item in solvers if item['id'] == 'calculix')
+        if os.environ.get('MCPFREECAD_FEM_TEST_CCX'):
+            assert calculix['execution_available']
+        if calculix['execution_available']:
+            await exercise_solver(client, state, directory)
+
+
+async def exercise_solver(client, state, directory):
+    await client.call_tool('set_fem_mesh_regions', {'object_name': 'ReferenceBeam', 'definitions': {
+        'support': {'kind': 'outer_plane', 'direction': [0, 0, -1]},
+        'load': {'kind': 'outer_plane', 'direction': [0, 0, 1]},
+    }})
+    mesh = await _mesh(client, object_name='ReferenceBeam', order=2, layer_size=.7, material_region='solid')
+    digest = mesh['artifacts']['native']['sha256']
+
+    def binding(name, port, quantity, unit, value, kind, region):
+        return {'id': name, 'port': port, 'target': {'mesh': 'body', 'kind': kind, 'name': region},
+                'data': {'kind': 'constant', 'quantity': quantity, 'unit': unit, 'value': value}}
+
+    analysis = {'schema': ANALYSIS_SCHEMA, 'id': 'compression', 'study_family': 'static_mechanical',
+                'meshes': [{'id': 'body', 'sha256': digest}], 'inputs': [
+                    binding('E', 'young_modulus', 'mechanics.young_modulus', 'MPa', 2000, 'material_region', 'solid'),
+                    binding('nu', 'poisson_ratio', 'mechanics.poisson_ratio', '1', 0, 'material_region', 'solid'),
+                    binding('support', 'displacement', 'mechanics.displacement', 'm', [0, 0, 0], 'boundary_region', 'support'),
+                    binding('load', 'pressure', 'mechanics.pressure', 'MPa', 5, 'boundary_region', 'load'),
+                ]}
+    started = _result(await client.call_tool('start_fem_analysis', {'solver_id': 'calculix', 'analysis': analysis}))
+    run_id = started['run_id']
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        status = _result(await client.call_tool('get_fem_analysis_status', {'run_id': run_id}))
+        if status['status'] != 'running':
+            break
+        await asyncio.sleep(.05)
+    assert status['status'] == 'completed', status
+    manifest = _result(await client.call_tool('get_fem_result_manifest', {'run_id': run_id}))
+    assert {field['id'] for field in manifest['fields']} == {'displacement', 'stress', 'strain', 'von_mises'}
+    assert all(field['domain']['sha256'] == digest for field in manifest['fields'])
+    result = status['result']
+    path = directory / 'result.zip'
+    with path.open('wb') as stream:
+        for index in range(result['chunk_count']):
+            chunk = _result(await client.call_tool('read_fem_result_chunk', {
+                'run_id': run_id, 'sha256': result['sha256'], 'chunk_index': index}))
+            assert chunk['offset'] == index * result['chunk_bytes']
+            stream.write(base64.b64decode(chunk['data_base64'], validate=True))
+    _, _, fields = read_result(path, expected_sha256=result['sha256'], field_ids=['displacement'])
+    assert min(fields['displacement'][2::3]) == pytest.approx(-.000005, abs=1e-8)
+    original = state.stdio_key
+    state.stdio_key = original.model_copy(update={'id': 'other-key'})
+    try:
+        with pytest.raises(Exception, match='unavailable'):
+            _result(await client.call_tool('get_fem_result_manifest', {'run_id': run_id}))
+    finally:
+        state.stdio_key = original
+    return run_id

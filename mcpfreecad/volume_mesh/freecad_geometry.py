@@ -223,6 +223,8 @@ def mesh_shape(shape, part, *, deflection, material_region, material_regions=Non
                     raise MeshError('The revolved volume exceeds the CAD approximation budget.')
                 return mesh, {"cad_volume_mm3": shape.Volume, "deflection_mm": deflection,
                               "meshing_method": "revolved_sweep", "sweep_layers": mesh.sweep_layers,
+                  "local_size_groups": sorted(set(boundary.values()) if segments is None else
+                                              {name for segment in segments for name in segment.side_groups.values()}),
                               "relative_volume_error": error / shape.Volume}
             # The inner wall of an arc of half a turn or more contains
             # opposing tangent constraints, so it has no common radial center.
@@ -294,4 +296,6 @@ def mesh_shape(shape, part, *, deflection, material_region, material_regions=Non
     return mesh, {"cad_volume_mm3": shape.Volume, "deflection_mm": deflection,
                   "meshing_method": "straight_sweep",
                   "sweep_layers": mesh.sweep_layers,
+                  "local_size_groups": sorted(set(boundary.values()) if segments is None else
+                                              {name for segment in segments for name in segment.side_groups.values()}),
                   "relative_volume_error": abs(mesh.volume - shape.Volume) / shape.Volume}

@@ -18,12 +18,40 @@ The server is designed around a small Python bridge that is loaded into FreeCAD'
 - optional OpticsWorkbench ray tracing, optical material models and inline viewport images
 - native CAD material cards and per-solid assignments
 - tetrahedral FEM volume meshes with named boundary regions, quality checks, and native ZIP/CalculiX export
+- CalculiX analyses for static mechanics and steady thermal conduction, numerical result inspection, native result overlays, adaptive refinement, and CAD parameter studies
 - remote snapshot retrieval through authenticated URLs or tokenized snapshot download URLs
 
 For LLM-facing operating guidance, see the [design](skill/freecad-mcp-design/SKILL.md),
-[TechDraw](skill/freecad-mcp-techdraw/SKILL.md), and [Optics](skill/freecad-mcp-optics/SKILL.md) skills.
+[TechDraw](skill/freecad-mcp-techdraw/SKILL.md), [Optics](skill/freecad-mcp-optics/SKILL.md), and [FEM](skill/freecad-mcp-fem/SKILL.md) skills.
 
 See [FEM volume meshes](docs/fem-volume-mesh.md), [Optics Workbench support](docs/optics.md) and [CAD material assignments](docs/materials.md) for tool details.
+
+For FEM tool details and portable formats, see the [MCP API](docs/fem-mcp-api.md) and [FEM contracts](docs/fem-contracts.md).
+
+## FEM parameter study demonstration
+
+The following video shows how FreeCAD and CalculiX can work together to
+explore a design. The study varies the dimensions of a simple test part,
+rebuilds its geometry and mesh, and compares the resulting volume and stress.
+The aim is to find a lighter design that stays within the chosen stress limit.
+
+[![FEM optimization demonstration](docs/_media/fem-optimization-poster.png)](docs/_media/fem-optimization.mp4)
+
+[Watch the FEM optimization demonstration (MP4)](docs/_media/fem-optimization.mp4)
+
+The study runs multiple calculations across different parameter combinations
+and keeps track of successful results, invalid geometry, and solver failures.
+A promising design is then checked with a finer mesh to see how much the
+results change. The animation uses a consistent view and color scale so the
+different designs are easier to compare.
+
+**Numerical software demonstration only.** The idealized static hole loading,
+elastic material assumptions, and recovery indicator do not establish
+equipment safety. Physical qualification of climbing equipment requires
+the applicable prescribed tests and material and manufacturing evidence.
+The reference context includes [DIN EN 15151-2](https://www.dinmedia.de/en/standard/din-en-15151-2/143548057),
+[UIAA 129](https://www.theuiaa.org/documents/safety-standards/129_BreakingDevice_UIAA_V9_2018.pdf),
+and [Hydro's EN AW-6060 extrusion material data](https://www.hydro.com/globalassets/08-about-hydro/hydro-worldwide/germany/extrusion-germany/alloy-data-sheets/hydro-en-aw-6060.pdf).
 
 ## Further Information
 

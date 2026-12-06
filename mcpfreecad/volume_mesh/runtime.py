@@ -1,7 +1,7 @@
 """Bridge-side snapshot, isolated mesh generation, and artifact delivery."""
 
 from base64 import b64encode
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 import json
 from math import isfinite
 import os
@@ -12,6 +12,7 @@ import signal
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
+from time import monotonic
 
 from .solver_capabilities import external_solvers
 from .sweep import MeshError, validate_edge_sizes
@@ -171,7 +172,7 @@ def _snapshot(path, document, object_name, vector):
     return {'document': document.Name, 'object': obj.Name, 'analysis_regions': regions}
 
 
-def _worker(directory, request, app):
+def _worker(directory, request, app, cancelled=None):
     if os.name != 'posix':
         raise MeshError("Isolated FEM generation requires a POSIX FreeCADCmd installation.")
     executable = _freecadcmd(app)
@@ -187,7 +188,18 @@ def _worker(directory, request, app):
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                           cwd=directory, start_new_session=True) as process:
         try:
-            code = process.wait(timeout=WORKER_SECONDS)
+            deadline = monotonic()+request['timeout_seconds']
+            while True:
+                if cancelled is not None and cancelled():
+                    raise MeshError('Mesh worker cancelled.')
+                remaining = deadline-monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(args, request['timeout_seconds'])
+                try:
+                    code = process.wait(timeout=min(.1,remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
         except BaseException as error:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
@@ -205,7 +217,33 @@ def _worker(directory, request, app):
     return payload
 
 
-def execute(command, params, document_lookup, part, run_on_gui, *, app=None):
+def retain_geometry(path, directory, identity, budget):
+    """Retain the exact evaluated BREP bytes, without reconstructing geometry."""
+    directory=Path(directory)
+    size=path.stat().st_size
+    if not 0<size<=MAX_BREP_BYTES or _file_sha256(path)!=identity:
+        raise MeshError('Evaluated CAD geometry identity differs.')
+    directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+    destination=directory/(identity+'.brep')
+    if destination.exists():
+        if _file_sha256(destination)!=identity:
+            raise MeshError('Retained CAD geometry identity differs.')
+        reused=True
+    else:
+        if size>budget:
+            raise MeshError('CAD geometry exceeds remaining study artifact budget.')
+        try:
+            os.link(path,destination)
+            reused=False
+        except FileExistsError:
+            if _file_sha256(destination)!=identity:
+                raise MeshError('Retained CAD geometry identity differs.')
+            reused=True
+    return {'sha256':identity,'size_bytes':size,'reused':reused}
+
+
+def execute(command, params, document_lookup, part, run_on_gui, *, app=None, reuse_cache=None, cancelled=None, timeout_seconds=WORKER_SECONDS,
+            max_artifact_bytes=MAX_ARTIFACT_BYTES,geometry_directory=None):
     directory = _key_directory(params)
     if command == 'read_fem_mesh_chunk':
         return _read(params, directory)
@@ -215,6 +253,8 @@ def execute(command, params, document_lookup, part, run_on_gui, *, app=None):
         raise MeshError("An object name is required.")
     if not _A_WORKER.acquire(blocking=False):
         raise MeshError("Another FEM mesh worker is active. Retry after it completes.")
+    retained=None
+    successful=False
     try:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         with TemporaryDirectory(prefix='mesh-', dir=directory) as work:
@@ -230,14 +270,41 @@ def execute(command, params, document_lookup, part, run_on_gui, *, app=None):
                 raise MeshError("CAD snapshot exceeds the FEM mesh input budget.")
             source['brep_sha256'] = _file_sha256(brep)
             source['parameters'] = request['parameters']
+            if geometry_directory is not None:
+                retained=retain_geometry(brep,geometry_directory,source['brep_sha256'],max_artifact_bytes)
+                if not retained['reused']:
+                    max_artifact_bytes-=retained['size_bytes']
+            # Include the exact geometry, resolved region names, worker
+            # parameters and limits in the cache identity.
+            cache_key = sha256(json.dumps({'source':source, 'options':request,
+                'occt_version':str(part.OCC_VERSION)}, sort_keys=True, allow_nan=False).encode()).hexdigest()
+            if reuse_cache is not None and cache_key in reuse_cache:
+                cached = reuse_cache[cache_key]
+                for kind, receipt in cached['artifacts'].items():
+                    file = directory / (receipt['sha256']+'.'+_EXTENSIONS[kind])
+                    if not file.is_file() or _file_sha256(file) != receipt['sha256']:
+                        raise MeshError('Cached FEM mesh artifact failed identity verification.')
+                successful=True
+                return {**cached,'cache_key':cache_key,'reused':True,
+                        **({'geometry_artifact':retained} if retained else {})}
             request.update(source=source, occt_version=str(part.OCC_VERSION),
-                           timeout_seconds=WORKER_SECONDS,
+                           timeout_seconds=min(WORKER_SECONDS,timeout_seconds),
                            address_space_bytes=min(MAX_WORKER_AS_BYTES, MIN_WORKER_AS_BYTES
                                                    + request['limits']['max_bytes'] * 2),
-                           file_limit_bytes=MAX_ARTIFACT_BYTES)
-            result = _worker(work, request, app)
+                           file_limit_bytes=min(MAX_ARTIFACT_BYTES,max_artifact_bytes))
+            result = _worker(work, request, app, cancelled)
+            if sum((work / f'mesh.{_EXTENSIONS[kind]}').stat().st_size
+                   for kind in request['formats']) > max_artifact_bytes:
+                raise MeshError('Mesh artifacts exceed remaining study budget.')
             result['artifacts'] = {kind: _artifact_info(directory, work / f'mesh.{_EXTENSIONS[kind]}')
                                    for kind in request['formats']}
-            return result
+            successful=True
+            if reuse_cache is not None:
+                reuse_cache[cache_key] = result
+                return {**result,'cache_key':cache_key,'reused':False,
+                        **({'geometry_artifact':retained} if retained else {})}
+            return {**result,**({'geometry_artifact':retained} if retained else {})}
     finally:
+        if retained is not None and not retained['reused'] and not successful:
+            (Path(geometry_directory)/(retained['sha256']+'.brep')).unlink(missing_ok=True)
         _A_WORKER.release()
