@@ -71,7 +71,7 @@ Reuse the same mesh for the following independent thermal reference problem. Use
 
 The temperature should range from 300 to 310 K and the ideal heat-flux z component should be approximately −50,000 W/m². Inspect both original field summaries and an overlay or slice. Thermal results have no mechanical displacement; use `deformation_scale=0`.
 
-For real studies, independently refine the mesh and compare the quantity of interest (not just the solver's completion status). Do not infer contact, plasticity, fatigue, convection, transient physics or other unsupported behavior from these reference models.
+For real studies, independently refine the mesh and compare the quantity of interest (not just the solver's completion status). Do not infer contact, plasticity, fatigue, convection or transient behavior from these stationary reference models. Choose another advertised study family when time-dependent physics is needed.
 
 ## 4. Scripted study
 

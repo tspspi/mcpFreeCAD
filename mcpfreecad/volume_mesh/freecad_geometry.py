@@ -210,6 +210,17 @@ def mesh_shape(shape, part, *, deflection, material_region, material_regions=Non
             bounds = dict(deflection=deflection, order=order, limits=limits, min_size=min_size,
                           max_size=max_size, tolerance=tolerance,
                           material_region=material_regions.get('Solid1', material_region))
+            from .axial_volume import axial_profile, mesh_axial_profile
+            axial=axial_profile(shape,tolerance)
+            if axial is not None:
+                mesh,details=mesh_axial_profile(*axial,deflection=deflection,order=order,limits=limits,
+                    min_size=min_size,max_size=max_size,size=size,layer_size=layer_size,
+                    local_sizes=local_sizes,material_region=material_regions.get('Solid1',material_region))
+                error=abs(mesh.volume-shape.Volume)
+                if error>deflection*shape.Area:
+                    raise MeshError('The stepped axial volume exceeds the CAD approximation budget.')
+                return mesh,{**details,'cad_volume_mm3':shape.Volume,'deflection_mm':deflection,
+                             'relative_volume_error':error/shape.Volume}
             revolved = revolved_section(shape, part, tolerance)
             if revolved is not None:
                 section, curve, origin, axis = revolved
@@ -223,8 +234,7 @@ def mesh_shape(shape, part, *, deflection, material_region, material_regions=Non
                     raise MeshError('The revolved volume exceeds the CAD approximation budget.')
                 return mesh, {"cad_volume_mm3": shape.Volume, "deflection_mm": deflection,
                               "meshing_method": "revolved_sweep", "sweep_layers": mesh.sweep_layers,
-                  "local_size_groups": sorted(set(boundary.values()) if segments is None else
-                                              {name for segment in segments for name in segment.side_groups.values()}),
+                  "local_size_groups": sorted(set(boundary.values())),
                               "relative_volume_error": error / shape.Volume}
             # The inner wall of an arc of half a turn or more contains
             # opposing tangent constraints, so it has no common radial center.

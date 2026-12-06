@@ -20,6 +20,24 @@ CONDUCTIVITY = (1, 1, -3, 0, -1, 0, 0)
 HEAT_FLUX = (0, 1, -3, 0, 0, 0, 0)
 POWER_DENSITY = (-1, 1, -3, 0, 0, 0, 0)
 DENSITY = (-3, 1, 0, 0, 0, 0, 0)
+ELECTRIC_POTENTIAL = (2, 1, -3, -1, 0, 0, 0)
+ELECTRIC_FIELD = (1, 1, -3, -1, 0, 0, 0)
+ELECTRIC_DISPLACEMENT = (-2, 0, 1, 1, 0, 0, 0)
+CHARGE_DENSITY = (-3, 0, 1, 1, 0, 0, 0)
+ELECTRIC_CONDUCTIVITY = (-3, -1, 3, 2, 0, 0, 0)
+CURRENT_DENSITY = (-2, 0, 0, 1, 0, 0, 0)
+SPECIFIC_HEAT = (2, 0, -2, 0, -1, 0, 0)
+VELOCITY = (1, 0, -1, 0, 0, 0, 0)
+ACCELERATION = (1, 0, -2, 0, 0, 0, 0)
+VISCOSITY = (-1, 1, -1, 0, 0, 0, 0)
+RATE = (0, 0, -1, 0, 0, 0, 0)
+CURRENT = (0, 0, 0, 1, 0, 0, 0)
+MAGNETIC_FIELD_STRENGTH = (-1, 0, 0, 1, 0, 0, 0)
+MAGNETIC_VECTOR_POTENTIAL = (1, 1, -2, -1, 0, 0, 0)
+MAGNETIC_FLUX_DENSITY = (0, 1, -2, -1, 0, 0, 0)
+DIFFUSIVITY = (2, 0, -1, 0, 0, 0, 0)
+MASS_FLUX = (-2, 1, -1, 0, 0, 0, 0)
+MASS_SOURCE = (-3, 1, -1, 0, 0, 0, 0)
 
 
 def _dimension(value):
@@ -137,7 +155,7 @@ class QuantityRegistry:
 
 
 def standard_registry():
-    """Create an independent registry with the initial structural and thermal quantities."""
+    """Create an independent registry of standard physical quantities."""
     registry = QuantityRegistry()
     for unit in (
         Unit('1', DIMENSIONLESS), Unit('rad', DIMENSIONLESS),
@@ -153,13 +171,26 @@ def standard_registry():
         Unit('delta_K', TEMPERATURE, temperature_kind='difference'),
         Unit('delta_degC', TEMPERATURE, temperature_kind='difference'),
         Unit('W/(m*K)', CONDUCTIVITY), Unit('W/m2', HEAT_FLUX),
-        Unit('W/m3', POWER_DENSITY),
+        Unit('W/m3', POWER_DENSITY), Unit('J/(kg*K)', SPECIFIC_HEAT), Unit('1/K', (0,0,0,0,-1,0,0)),
+        Unit('m2/s', DIFFUSIVITY), Unit('kg/(m2*s)', MASS_FLUX), Unit('kg/(m3*s)', MASS_SOURCE),
+        Unit('m/s', VELOCITY), Unit('m/s2', ACCELERATION), Unit('Pa*s', VISCOSITY), Unit('1/s', RATE),
+        Unit('A', CURRENT), Unit('A/m', MAGNETIC_FIELD_STRENGTH), Unit('T', MAGNETIC_FLUX_DENSITY), Unit('T*m', MAGNETIC_VECTOR_POTENTIAL),
+        Unit('V', ELECTRIC_POTENTIAL), Unit('kV', ELECTRIC_POTENTIAL, 1000),
+        Unit('V/m', ELECTRIC_FIELD), Unit('V/mm', ELECTRIC_FIELD, 1000),
+        Unit('C/m2', ELECTRIC_DISPLACEMENT), Unit('C/m3', CHARGE_DENSITY),
+        Unit('S/m', ELECTRIC_CONDUCTIVITY), Unit('A/m2', CURRENT_DENSITY),
     ):
         registry.register_unit(unit)
 
     xyz = ('x', 'y', 'z')
     symmetric = ('xx', 'yy', 'zz', 'xy', 'xz', 'yz')
     for quantity in (
+        Quantity('mechanics.mode_frequency', (0,0,-1,0,0,0,0), 'Hz', 'scalar', ('value',),
+                 'Natural vibration frequency', 'intensive'),
+        Quantity('mechanics.mode_shape', DIMENSIONLESS, '1', 'vector', xyz,
+                 'Dimensionless normalized mode shape, arbitrary vibration amplitude', 'intensive'),
+        Quantity('mechanics.body_acceleration',ACCELERATION,'m/s2','vector',xyz,
+                 'Prescribed body acceleration per unit mass','intensive'),
         Quantity('mechanics.displacement', LENGTH, 'm', 'vector', xyz,
                  'Displacement relative to the reference configuration', 'intensive'),
         Quantity('mechanics.force', FORCE, 'N', 'vector', xyz,
@@ -182,6 +213,10 @@ def standard_registry():
                  'Absolute thermodynamic temperature', 'intensive', temperature_kind='absolute'),
         Quantity('thermal.temperature_difference', TEMPERATURE, 'delta_K', 'scalar', ('value',),
                  'Temperature difference', 'intensive', temperature_kind='difference'),
+        Quantity('thermal.expansion_coefficient',(0,0,0,0,-1,0,0),'1/K','scalar',('value',),
+                 'Isotropic linear thermal expansion coefficient','intensive'),
+        Quantity('thermal.specific_heat', SPECIFIC_HEAT, 'J/(kg*K)', 'scalar', ('value',),
+                 'Specific heat capacity per mass', 'intensive'),
         Quantity('thermal.conductivity', CONDUCTIVITY, 'W/(m*K)', 'scalar', ('value',),
                  'Isotropic thermal conductivity', 'intensive'),
         Quantity('thermal.heat_flux', HEAT_FLUX, 'W/m2', 'vector', xyz,
@@ -190,6 +225,51 @@ def standard_registry():
                  'Prescribed heat flow per area, positive into the domain', 'density'),
         Quantity('thermal.power_density', POWER_DENSITY, 'W/m3', 'scalar', ('value',),
                  'Volumetric rate of heat generation', 'density'),
+        Quantity('electromagnetics.potential', ELECTRIC_POTENTIAL, 'V', 'scalar', ('value',),
+                 'Electrostatic scalar potential', 'intensive'),
+        Quantity('electromagnetics.tangential_electric_field',ELECTRIC_FIELD,'V/m','scalar',('value',),
+                 'Tangential electric field magnitude on a perfect conductor','intensive'),
+        Quantity('electromagnetics.mode_frequency',RATE,'Hz','scalar',('value',),'Electromagnetic modal frequency','intensive'),
+        Quantity('electromagnetics.electric_mode_shape',DIMENSIONLESS,'1','vector',xyz,
+                 'Normalized projected electric eigenmode, arbitrary amplitude','intensive'),
+        Quantity('electromagnetics.electric_field', ELECTRIC_FIELD, 'V/m', 'vector', xyz,
+                 'Electric field in document coordinates', 'intensive'),
+        Quantity('electromagnetics.relative_permittivity', DIMENSIONLESS, '1', 'scalar', ('value',),
+                 'Isotropic relative permittivity', 'intensive'),
+        Quantity('electromagnetics.magnetic_potential', CURRENT, 'A', 'scalar', ('value',),
+                 'Magnetic scalar potential in current-free simply connected domain', 'intensive'),
+        Quantity('electromagnetics.relative_permeability', DIMENSIONLESS, '1','scalar',('value',),
+                 'Isotropic relative magnetic permeability','intensive'),
+        Quantity('electromagnetics.magnetic_field_strength', MAGNETIC_FIELD_STRENGTH, 'A/m', 'vector',xyz,
+                 'Magnetic field strength','intensive'),
+        Quantity('electromagnetics.tangential_magnetic_vector_potential',MAGNETIC_VECTOR_POTENTIAL,'T*m','scalar',('value',),
+                 'Homogeneous tangential magnetic vector potential boundary','intensive'),
+        Quantity('electromagnetics.magnetic_flux_density',MAGNETIC_FLUX_DENSITY,'T','vector',xyz,
+                 'Magnetic flux density','intensive'),
+        Quantity('electromagnetics.electric_displacement', ELECTRIC_DISPLACEMENT, 'C/m2', 'vector', xyz,
+                 'Electric displacement field', 'density'),
+        Quantity('electromagnetics.charge_density', CHARGE_DENSITY, 'C/m3', 'scalar', ('value',),
+                 'Free electric charge per volume', 'density'),
+        Quantity('electromagnetics.conductivity', ELECTRIC_CONDUCTIVITY, 'S/m', 'scalar', ('value',),
+                 'Isotropic electrical conductivity', 'intensive'),
+        Quantity('electromagnetics.current_density', CURRENT_DENSITY, 'A/m2', 'vector', xyz,
+                 'Electric current density', 'density'),
+        Quantity('fluid.velocity', VELOCITY, 'm/s', 'vector', xyz,'Fluid velocity','intensive'),
+        Quantity('fluid.pressure', PRESSURE, 'Pa', 'scalar', ('value',),'Fluid gauge pressure','intensive'),
+        Quantity('fluid.dynamic_viscosity', VISCOSITY, 'Pa*s', 'scalar', ('value',),'Newtonian dynamic viscosity','intensive'),
+        Quantity('fluid.body_acceleration', ACCELERATION,'m/s2','vector',xyz,'Body force per unit fluid mass','intensive'),
+        Quantity('fluid.vorticity',RATE,'1/s','vector',xyz,'Curl of fluid velocity','intensive'),
+        Quantity('fluid.velocity_divergence',RATE,'1/s','scalar',('value',),'Velocity divergence','intensive'),
+        Quantity('transport.mass_concentration',DENSITY,'kg/m3','scalar',('value',),'Absolute mass concentration','density'),
+        Quantity('transport.diffusivity',DIFFUSIVITY,'m2/s','scalar',('value',),'Isotropic mass diffusivity','intensive'),
+        Quantity('transport.mass_flux',MASS_FLUX,'kg/(m2*s)','vector',xyz,'Total advective and diffusive mass flux','density'),
+        Quantity('transport.diffusive_flux',MASS_FLUX,'kg/(m2*s)','vector',xyz,'Fickian diffusive mass flux','density'),
+        Quantity('transport.normal_mass_flux',MASS_FLUX,'kg/(m2*s)','scalar',('value',),'Prescribed inward diffusive mass flux','density'),
+        Quantity('transport.mass_source',MASS_SOURCE,'kg/(m3*s)','scalar',('value',),'Volumetric mass source','density'),
+        Quantity('acoustics.sound_speed',VELOCITY,'m/s','scalar',('value',),'Small-signal sound speed','intensive'),
+        Quantity('acoustics.pressure',PRESSURE,'Pa','scalar',('value',),'Acoustic pressure perturbation','intensive'),
+        Quantity('acoustics.mode_frequency',RATE,'Hz','scalar',('value',),'Acoustic natural frequency','intensive'),
+        Quantity('acoustics.mode_shape',DIMENSIONLESS,'1','scalar',('value',),'Normalized acoustic pressure mode, arbitrary amplitude','intensive'),
     ):
         registry.register_quantity(quantity)
     return registry

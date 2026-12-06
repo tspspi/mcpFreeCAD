@@ -117,12 +117,12 @@ def register_fem_tools(server, checked_call, key_config):
     @tool(description=(
         'Summarize original FEM field samples with their units and extrema locations. Select a component '
         'or Cartesian vector magnitude, optionally a named material or boundary region. Boundary selection '
-        'of integration-point fields uses the samples of incident volume elements.'))
+        'of integration-point fields uses the samples of incident volume elements. Use axis_selection for explicit time/mode/frequency indices.'))
     def get_fem_result_summary(run_id: str, field_id: str, component: str | None = None,
                                region: dict | None = None, complex_projection: str | None = None,
-                               ctx: Context = None):
+                               axis_selection: dict[str,int] | None = None, ctx: Context = None):
         return call(ctx, 'get_fem_result_summary', run_id=run_id, field_id=field_id, component=component,
-                    region=region, complex_projection=complex_projection)
+                    region=region, complex_projection=complex_projection, axis_selection=axis_selection)
 
     @tool(description='Read a bounded packed auxiliary window (entity IDs, offsets, track IDs, validity or independent axis coordinates).')
     def read_fem_field_auxiliary(run_id: str, field_id: str, member: str, first: int = 0,
@@ -148,13 +148,14 @@ def register_fem_tools(server, checked_call, key_config):
                                 show_vectors: bool = False, vector_only: bool = False,
                                 max_vectors: int = 200, arrow_length_mm: float = 1.,
                                 vector_reference: float | None = None,
+                                axis_selection: dict[str,int] | None = None, mode_amplitude_mm: float | None = None,
                                 document_name: str | None = None, ctx: Context = None):
         return call(ctx, 'show_fem_result_overlay', run_id=run_id, field_id=field_id, component=component,
                     display_unit=display_unit, value_range=value_range, deformation_scale=deformation_scale,
                     complex_projection=complex_projection, hide_source=hide_source, wireframe=wireframe,
                     show_vectors=show_vectors, vector_only=vector_only, max_vectors=max_vectors,
                     arrow_length_mm=arrow_length_mm, vector_reference=vector_reference,
-                    document_name=document_name)
+                    document_name=document_name, axis_selection=axis_selection, mode_amplitude_mm=mode_amplitude_mm)
 
     @tool(description=('Cut a planar contour through a FEM result mesh in document millimetres. '
                        'Specify plane origin_mm and normal triples. Tet10 uses eight linear subtetrahedra; '
@@ -164,12 +165,13 @@ def register_fem_tools(server, checked_call, key_config):
                                 display_unit: str | None = None, value_range: list[float] | None = None,
                                 deformation_scale: float = 0., complex_projection: str | None = None,
                                 hide_source: bool = False, wireframe: bool = False, max_triangles: int = 200000,
+                                axis_selection: dict[str,int] | None = None, mode_amplitude_mm: float | None = None,
                                 document_name: str | None = None, ctx: Context = None):
         return call(ctx, 'create_fem_result_slice', run_id=run_id, field_id=field_id, plane=plane,
                     component=component, display_unit=display_unit, value_range=value_range,
                     deformation_scale=deformation_scale, complex_projection=complex_projection,
                     hide_source=hide_source, wireframe=wireframe, max_triangles=max_triangles,
-                    document_name=document_name)
+                    document_name=document_name, axis_selection=axis_selection, mode_amplitude_mm=mode_amplitude_mm)
 
     @tool(description='Inspect the numerical result identity, display method, units, color range and deformation scale of a FEM overlay.')
     def get_fem_overlay_info(overlay_id: str, document_name: str | None = None, ctx: Context = None):

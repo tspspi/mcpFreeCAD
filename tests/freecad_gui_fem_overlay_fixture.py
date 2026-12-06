@@ -56,7 +56,8 @@ def main():
                 metadata = json.loads(obj.FEMOverlayMetadata)
                 glyph = document.getObject(metadata['vector_object']) if metadata.get('vector_object') else None
                 surface=document.getObject(metadata['surface_object']) if metadata.get('surface_object') else None
-                result = {'surface_faces':surface.FemMesh.FaceCount if surface else 0,
+                result = {'backface_culling':bool(obj.ViewObject.BackfaceCulling),
+                          'surface_faces':surface.FemMesh.FaceCount if surface else 0,
                           'surface_color_mode':surface.ViewObject.ColorMode if surface else None,
                           'glyph_edges': len(glyph.Shape.Edges) if glyph else 0,
                           'nodes': native.NodeCount, 'elements': native.VolumeCount, 'faces': native.FaceCount,

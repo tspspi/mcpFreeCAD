@@ -18,7 +18,7 @@ The server is designed around a small Python bridge that is loaded into FreeCAD'
 - optional OpticsWorkbench ray tracing, optical material models and inline viewport images
 - native CAD material cards and per-solid assignments
 - tetrahedral FEM volume meshes with named boundary regions, quality checks, and native ZIP/CalculiX export
-- CalculiX analyses for static mechanics and steady thermal conduction, numerical result inspection, native result overlays, adaptive refinement, and CAD parameter studies
+- optional CalculiX and Elmer analyses for mechanical, thermal, electrical, magnetic, acoustic, flow and transport studies, numerical result inspection, native result overlays, adaptive refinement, and CAD parameter studies
 - remote snapshot retrieval through authenticated URLs or tokenized snapshot download URLs
 
 For LLM-facing operating guidance, see the [design](skill/freecad-mcp-design/SKILL.md),
@@ -26,7 +26,7 @@ For LLM-facing operating guidance, see the [design](skill/freecad-mcp-design/SKI
 
 See [FEM volume meshes](docs/fem-volume-mesh.md), [Optics Workbench support](docs/optics.md) and [CAD material assignments](docs/materials.md) for tool details.
 
-For FEM tool details and portable formats, see the [MCP API](docs/fem-mcp-api.md) and [FEM contracts](docs/fem-contracts.md).
+For FEM tool details and portable formats, see the [MCP API](docs/fem-mcp-api.md), [FEM contracts](docs/fem-contracts.md), and [solver domains](docs/fem-solvers.md).
 
 ## FEM parameter study demonstration
 
@@ -52,6 +52,22 @@ the applicable prescribed tests and material and manufacturing evidence.
 The reference context includes [DIN EN 15151-2](https://www.dinmedia.de/en/standard/din-en-15151-2/143548057),
 [UIAA 129](https://www.theuiaa.org/documents/safety-standards/129_BreakingDevice_UIAA_V9_2018.pdf),
 and [Hydro's EN AW-6060 extrusion material data](https://www.hydro.com/globalassets/08-about-hydro/hydro-worldwide/germany/extrusion-germany/alloy-data-sheets/hydro-en-aw-6060.pdf).
+
+## FEM electrostatic voltage sweep
+
+The following video shows an Elmer electrostatic study of an idealized Einzel
+lens. The central electrode voltage is increased from 0 to 300 V and then
+reduced to 0 V. The potential and electric-field sections are calculated for
+each voltage setting using the same mesh, camera and color scales.
+
+[![Einzel lens electrostatic voltage sweep](docs/_media/fem-einzel-lens-poster.png)](docs/_media/fem-einzel-lens.mp4)
+
+[Watch the electrostatic voltage sweep (MP4)](docs/_media/fem-einzel-lens.mp4)
+
+The sequence contains 101 stationary calculations. It shows the field in the
+modeled vacuum domain; particle trajectories and fields beyond that domain
+are outside the example. The electric-field contour uses element averages,
+while the separately labeled peak is taken from the original numerical samples.
 
 ## Further Information
 

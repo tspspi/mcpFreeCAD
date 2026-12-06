@@ -56,7 +56,7 @@ def _display_samples(field, scalars, mesh):
 
 
 def prepare_overlay(mesh, manifest, fields, values, field_id, *, component=None, display_unit=None,
-                    complex_projection=None, value_range=None, deformation_scale=0.):
+                    complex_projection=None, value_range=None, deformation_scale=0., mode_amplitude_mm=None):
     """Prepare display coordinates and scalars without requiring a CAD process."""
     if manifest['status'] != 'completed':
         raise ContractError('Visualization requires a completed result.')
@@ -82,7 +82,19 @@ def prepare_overlay(mesh, manifest, fields, values, field_id, *, component=None,
             or value_range[0] > value_range[1]):
         raise ContractError('Display range must contain two ordered finite values.')
     points = mesh.points
-    if deformation_scale:
+    if mode_amplitude_mm is not None:
+        if (type(mode_amplitude_mm) not in (int,float) or not isfinite(mode_amplitude_mm) or deformation_scale):
+            raise ContractError('Choose either physical displacement scaling or finite illustrative mode amplitude.')
+        mode=fields.get('mode_shape')
+        if mode is None or mode['quantity']!='mechanics.mode_shape':
+            raise ContractError('Modal deformation requires a normalized mode shape.')
+        _matching_mesh(mode,mesh)
+        if mode['shape']!=[mesh.node_count,3] or mode['frame']!='document_world':
+            raise ContractError('Select one document-world nodal mode.')
+        points=array('d',(coordinate+mode_amplitude_mm*v for coordinate,v in zip(mesh.points,values['mode_shape'])))
+        if not all(map(isfinite,points)):
+            raise ContractError('Mode deformation produced nonfinite coordinates.')
+    elif deformation_scale:
         displacement = fields.get('displacement')
         if displacement is None or displacement['quantity'] != 'mechanics.displacement':
             raise ContractError('The result has no compatible displacement field.')
@@ -99,7 +111,9 @@ def prepare_overlay(mesh, manifest, fields, values, field_id, *, component=None,
                 'display_association': association, 'display_method': method,
                 'value_range': value_range, 'actual_display_range': actual,
                 'deformation_scale': deformation_scale, 'mesh_sha256': mesh.sha256,
-                'palette': 'viridis_linear'}
+                'palette': 'viridis_linear',
+                **({'mode_amplitude_mm':mode_amplitude_mm,'modal_deformation':'illustrative_not_physical'}
+                   if mode_amplitude_mm is not None else {})}
     return points, scalars, metadata
 
 
@@ -243,6 +257,25 @@ def create_overlay(document, mesh, points, scalars, metadata, owner, run_id, res
         if view is None:
             raise ContractError('FEM overlay rendering requires the FreeCAD GUI.')
         view.DisplayMode = 'Faces & Wireframe' if wireframe else 'Faces'
+        if width==3 and 'BackfaceCulling' in view.PropertiesList:
+            # A planar section is observable from either side. Native FEM
+            # triangle winding must not hide the complete section.
+            view.BackfaceCulling=False
+        if width==3:
+            # Unlike a shaded 3D object, a scalar section is a color plot.
+            # A headlight/specular highlight must not wash out its palette.
+            try:
+                material=view.ShapeAppearance[0]
+                material.AmbientColor=(0.,0.,0.)
+                material.SpecularColor=(0.,0.,0.)
+                material.EmissiveColor=(0.,0.,0.)
+                material.Shininess=0.
+                view.ShapeAppearance=[material]
+                metadata['slice_lighting']='non_specular_palette'
+            except (AttributeError,RuntimeError,TypeError,IndexError,ValueError):
+                metadata['slice_lighting']='native_shaded'
+            obj.FEMOverlayMetadata=json.dumps(metadata,allow_nan=False)
+
         low, high = metadata['value_range']
         colors = {index+1: color_at(value, low, high) for index, value in enumerate(scalars)}
         if metadata['display_association'] == 'node':
@@ -414,8 +447,13 @@ def capture_overlay(document, gui, overlay_id, owner, destination, *, width=1200
             painter.setFont(QtGui.QFont('Sans Serif', 10))
             painter.setPen(QtGui.QColor('#203040'))
             y = height-band
-            painter.drawText(16, y+16, f'{metadata["field_id"]} / {metadata["component"]} [{metadata["display_unit"]}]'
-                             f'  |  deformation ×{metadata["deformation_scale"]:g}')
+            deform=(f'illustrative mode amplitude {metadata["mode_amplitude_mm"]:g} mm'
+                    if 'mode_amplitude_mm' in metadata else f'deformation ×{metadata["deformation_scale"]:g}')
+            sample='  '.join(f'{name}={item.get("value",item["index"]):g} {item.get("unit","")}'
+                            for name,item in metadata.get('axis_selection',{}).items())
+            title=f'{metadata["field_id"]} / {metadata["component"]} [{metadata["display_unit"]}]  |  {deform}'
+            if sample: title+='  |  '+sample
+            painter.drawText(16,y+16,painter.fontMetrics().elidedText(title,QtCore.Qt.ElideRight,width-32))
             if annotation:
                 painter.drawText(16,y+33,painter.fontMetrics().elidedText(str(annotation),QtCore.Qt.ElideRight,width-32))
                 y += 20
@@ -459,6 +497,10 @@ def capture_overlay(document, gui, overlay_id, owner, destination, *, width=1200
             'value_range': metadata['value_range'], 'deformation_scale': metadata['deformation_scale'],
             **({'surface_display':metadata['surface_display'],'surface_face_count':metadata['surface_face_count']}
                if 'surface_display' in metadata else {}),
-            **({'slice': metadata['slice']} if 'slice' in metadata else {}),
+            **({'slice': metadata['slice'],'slice_lighting':metadata.get('slice_lighting','native_shaded')}
+               if 'slice' in metadata else {}),
+            **({'axis_selection':metadata['axis_selection']} if 'axis_selection' in metadata else {}),
+            **({'mode_amplitude_mm':metadata['mode_amplitude_mm'],'modal_deformation':metadata['modal_deformation']}
+               if 'mode_amplitude_mm' in metadata else {}),
             **({'vectors': metadata['vectors'], 'vector_only': metadata.get('vector_only', False)}
                if 'vectors' in metadata else {})}

@@ -1,6 +1,7 @@
 """Registered solver capabilities and common input-port validation."""
 
 from dataclasses import asdict, dataclass
+from math import isfinite
 
 from .contracts import CAPABILITIES_SCHEMA, identifier, validate_analysis
 from .quantities import ContractError
@@ -27,12 +28,26 @@ class OutputPort:
 
 
 @dataclass(frozen=True)
+class StudySetting:
+    id: str
+    value_type: str          # integer, real or choice, in the advertised unit
+    unit: str
+    required: bool = True
+    minimum: float | None = None
+    maximum: float | None = None
+    minimum_exclusive: bool = False
+    description: str = ''
+    choices: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class StudyCapabilities:
     id: str
     element_types: tuple[str, ...]
     inputs: tuple[InputPort, ...]
     outputs: tuple[OutputPort, ...]
     execution_modes: tuple[str, ...] = ('stationary',)
+    settings: tuple[StudySetting, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -70,6 +85,20 @@ class SolverRegistry:
             if study.id in families or not study.element_types or not study.execution_modes:
                 raise ContractError('Invalid or repeated solver study definition.')
             families.add(study.id)
+            settings=set()
+            for setting in study.settings:
+                identifier(setting.id,'Study setting')
+                self.quantities.unit(setting.unit)
+                if (setting.id in settings or setting.value_type not in ('integer','real','choice')
+                        or (setting.value_type=='choice' and (not setting.choices or
+                            len(set(setting.choices))!=len(setting.choices) or any(not isinstance(c,str) or not c for c in setting.choices)))
+                        or (setting.value_type!='choice' and setting.choices)
+                        or any(v is not None and (type(v) not in (int,float) or not isfinite(v))
+                               for v in (setting.minimum,setting.maximum))
+                        or (setting.minimum is not None and setting.maximum is not None
+                            and setting.minimum>setting.maximum)):
+                    raise ContractError('Invalid or repeated solver setting.')
+                settings.add(setting.id)
             for ports in (study.inputs, study.outputs):
                 names = set()
                 for port in ports:
@@ -106,6 +135,22 @@ class SolverRegistry:
         study = next((item for item in capabilities.studies if item.id == analysis['study_family']), None)
         if study is None:
             raise ContractError('Solver does not support the requested study family.')
+        settings=analysis.get('settings',{})
+        definitions={s.id:s for s in study.settings}
+        if set(settings)-set(definitions) or any(s.required and s.id not in settings for s in study.settings):
+            raise ContractError('Missing or unsupported solver settings for this study.')
+        for key,value in settings.items():
+            spec=definitions[key]
+            if spec.value_type=='choice':
+                if not isinstance(value,str) or value not in spec.choices:
+                    raise ContractError(f'Solver setting {key!r} is outside its declared choices.')
+                continue
+            if (type(value) not in ((int,) if spec.value_type=='integer' else (int,float))
+                    or not isfinite(value)
+                    or (spec.minimum is not None and (value<spec.minimum or
+                         (value==spec.minimum and spec.minimum_exclusive)))
+                    or (spec.maximum is not None and value>spec.maximum)):
+                raise ContractError(f'Solver setting {key!r} is outside its declared type or bounds.')
         expected = {mesh['id']: mesh['sha256'] for mesh in analysis['meshes']}
         if set(meshes) != set(expected):
             raise ContractError('Resolved meshes do not match the analysis mesh references.')

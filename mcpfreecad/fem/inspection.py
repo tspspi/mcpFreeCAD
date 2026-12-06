@@ -2,6 +2,7 @@
 
 from array import array
 from math import hypot, prod, sqrt
+from itertools import product
 
 from .quantities import ContractError
 from ..volume_mesh.sweep import TET_EDGES, TET_FACES
@@ -12,6 +13,55 @@ def field_descriptor(manifest, field_id):
     if field is None:
         raise ContractError(f'Unknown result field {field_id!r}.')
     return field
+
+
+def select_axis_samples(field,values,selection=None):
+    """Select explicit independent-axis indices without changing entity order."""
+    if selection is None or selection=={}:
+        return field,values,{}
+    if not isinstance(selection,dict) or not selection:
+        raise ContractError('Axis selection must be a mapping of axis IDs to indices.')
+    layout=field.get('layout',{})
+    if layout.get('kind','dense')!='dense' or layout.get('validity'):
+        raise ContractError('Axis selection requires dense unmasked data.')
+    axes=field['axes']
+    names={axis['id'] for axis in axes}
+    if set(selection)-names:
+        raise ContractError('Axis selection refers to an unknown field axis.')
+    receipt={}
+    ranges=[]
+    kept=[]
+    for axis in axes:
+        if axis['id'] not in selection:
+            ranges.append(range(axis['count'])); kept.append(axis)
+            continue
+        index=selection[axis['id']]
+        if axis['kind'] in ('entity','quadrature') or type(index) is not int or not 0<=index<axis['count']:
+            raise ContractError('Select only valid independent-axis sample indices.')
+        ranges.append((index,))
+        receipt[axis['id']]={'index':index,'kind':axis['kind']}
+        if 'sample_values' in axis: receipt[axis['id']]['value']=axis['sample_values'][index]
+        if 'unit' in axis: receipt[axis['id']]['unit']=axis['unit']
+    width=len(field['components'])*(2 if field['dtype'].startswith('c') else 1)
+    strides=[prod(a['count'] for a in axes[i+1:])*width for i in range(len(axes))]
+    selected=array(values.typecode)
+    for offsets in product(*ranges):
+        first=sum(i*stride for i,stride in zip(offsets,strides))
+        selected.extend(values[first:first+width])
+    descriptor={**field,'axes':kept,'shape':[a['count'] for a in kept]+[len(field['components'])]}
+    return descriptor,selected,receipt
+
+
+def select_display_axes(fields,values,selected,selection):
+    """Use the same explicit sampled coordinates for display and deformation."""
+    if not selection: return fields,values,{}
+    fields=dict(fields); values=dict(values); receipt=None
+    for name in selected:
+        fields[name],values[name],current=select_axis_samples(fields[name],values[name],selection)
+        if receipt is not None and current!=receipt:
+            raise ContractError('Visualization and deformation selected different physical coordinates.')
+        receipt=current
+    return fields,values,receipt or {}
 
 
 def scalar_values(field, values, component=None, complex_projection=None):
@@ -124,7 +174,8 @@ def _coordinates(field, sample):
     return dict(reversed(indices))
 
 
-def summarize(field, values, *, component=None, complex_projection=None, mesh=None, region=None):
+def summarize(field, values, *, component=None, complex_projection=None, mesh=None, region=None, axis_selection=None):
+    field,values,selected_axes=select_axis_samples(field,values,axis_selection)
     scalars, selected = scalar_values(field, values, component, complex_projection)
     indices = sample_indices(field, mesh, region)
     count = 0
@@ -149,6 +200,8 @@ def summarize(field, values, *, component=None, complex_projection=None, mesh=No
             'complex_projection': complex_projection, 'region': region,
             'sample_count': count, 'minimum': minimum, 'maximum': maximum,
             'mean': mean, 'rms': rms,
-            'minimum_at': _coordinates(field, minimum_at), 'maximum_at': _coordinates(field, maximum_at),
+            'minimum_at': {**_coordinates(field, minimum_at), **{key:v['index'] for key,v in selected_axes.items()}},
+            'maximum_at': {**_coordinates(field, maximum_at), **{key:v['index'] for key,v in selected_axes.items()}},
+            **({'axis_selection':selected_axes} if selected_axes else {}),
             **({'region_semantics': 'volume_samples_of_incident_cells'}
                if region and region['kind'] == 'boundary_region' and field['association'] != 'node' else {})}

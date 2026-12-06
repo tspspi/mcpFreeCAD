@@ -8,6 +8,8 @@ The sweep mesher handles straight normal extrusions with planar end caps and uns
 
 A single-face full revolution of a closed planar profile about an external axis can use a periodic sweep. The mesher samples the profile once and bounds the angular chord error and spacing at the largest sampled radius. The first and last sectors share their corner and quadratic edge nodes. The mesh preserves the CAD face as one boundary group. `layer_size` sets the angular chord spacing, and `local_sizes` can tighten the exterior face target.
 
+Coaxial filled cylindrical solids with planar end disks and annular steps use a structured axial sweep when their complete CAD profile is recognized. Nested concentric section triangulations share every inner disk at a radius transition; the extra annulus remains an exterior boundary group. The angular sampling is bounded by the CAD deflection and requested size. Axial layers follow the original shoulders and preserve exact mirrored connectivity for symmetric profiles. Both tetrahedral orders, rotated axes and strict edge bounds are supported. Local targets conservatively tighten the shared section and axial spacing globally in this path, rather than creating hanging nodes. The receipt identifies `stepped_axial_sweep`, its sector/ring/layer counts and the measured CAD volume error.
+
 The Delaunay mesher uses packed face keys and owners during point insertion. Before recovering CAD constraints, it checks that its cells fill a closed, convex hull of all sampled points. For shallow geometry, it can enlarge its temporary enclosing tetrahedron and retry within the same predicate budget. If the reference triangulation cannot recover the input or reaches its work or scratch limits, the worker can try CAD partitioning under the original request limits. The mesh source records why the Delaunay attempt stopped.
 
 The Delaunay mesher can recover a sampled CAD edge by replacing the two tetrahedra on either side of the interior triangle it crosses. It can also reconnect rings of three to six tetrahedra around an interior edge to recover sampled CAD edges and triangles. These swaps preserve the existing CAD tessellation, protected constraints, and the oriented boundary of the affected cells.
@@ -80,13 +82,16 @@ with a point inside the void. Set `expected_faces` if the selector intentionally
 multiple faces. Review selectors that resolve to a different number of faces.
 Use exported analysis names for loads, supports, or metrics across CAD revisions.
 
+
+For stepped or segmented cylindrical geometry, optionally add `axial_interval: [lo, hi]` to a cylinder selector. Offsets are in millimetres along the declared direction from its origin; the complete face's axial parameter range must fit. Use `{"kind":"plane","origin":[0,0,6],"direction":[0,0,1]}` for an internal step face at a known plane and outward normal (unlike selection of the outermost plane). Use `{"kind":"union","members":[...],"expected_faces":N}` to combine up to 16 non-union selectors into a single region. Every member must match its own expected face count and the combined unique count must match. A changed or ambiguous geometry fails resolution before meshing.
+
 ## Retrieve the mesh
 
 Read the desired entry in `artifacts` in the tool result. Use `read_fem_mesh_chunk` with its SHA-256, format, and successive zero-based chunk indices. Base64-decode each chunk and concatenate them in index order. Check the bytes against the returned file length and SHA-256. Artifacts are available to the generating API key in its object library.
 
 For CalculiX, save the resulting bytes as an `.inp` include. The `calculix` result maps material regions onto element sets and CAD faces and analysis regions onto element surfaces and node sets. Use those returned names when setting materials, loads, and boundary conditions in the analysis deck. Use consistent units throughout the deck. Exported coordinates are in millimetres.
 
-Use `get_fem_mesh_capabilities` to check solver detection on the target FreeCAD host. An external solver can consume exported files. See [FEM analyses](fem-mcp-api.md) for CalculiX execution through MCP. The response separately indicates whether this MCP server can execute that solver.
+Use `get_fem_mesh_capabilities` to check solver detection on the target FreeCAD host. In the mesh release, an external solver can consume exported files. The response separately indicates whether this MCP server can execute that solver.
 Solver adapters register availability probes at startup. The `external_solvers` array is generated from those registrations. Use each record's `id` and capability fields to interpret it.
 
 ## Native mesh contract v1

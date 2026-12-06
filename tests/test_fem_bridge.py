@@ -136,7 +136,7 @@ def test_calculix_discovery_standard_and_custom_preferences(tmp_path, monkeypatc
         solver, = registry.discover()
         assert solver['detected'] and solver['execution_available']
         assert solver['backend_version'] != 'unknown'
-        assert {s['id'] for s in solver['studies']} == {'static_mechanical', 'steady_thermal'}
+        assert {s['id'] for s in solver['studies']} == {'static_mechanical', 'transient_mechanical', 'steady_thermal', 'transient_thermal', 'steady_thermoelastic'}
         mesh = next(s for s in external_solvers(app) if s['id'] == 'calculix')
         assert mesh['detected'] and mesh['mcp_execution_available']
 

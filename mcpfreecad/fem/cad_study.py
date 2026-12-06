@@ -319,7 +319,8 @@ class CandidateEvaluator:
                 else:
                     field, data = bridge._field_result(path,artifact,source['field_id'])
                     summary = summarize(field,data,component=source.get('component'),
-                        complex_projection=source.get('complex_projection'),mesh=mesh,region=source.get('region'))
+                        complex_projection=source.get('complex_projection'),mesh=mesh,region=source.get('region'),
+                        axis_selection=source.get('axis_selection'))
                     value = {'value':summary[source['reduction']],'unit':summary['unit']}
                 receipt['metrics'][metric['id']] = value
             receipt.update(status='unconverged' if definition is not None and convergence['status']=='unconverged'

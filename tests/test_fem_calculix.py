@@ -227,3 +227,83 @@ def test_thermal_volumetric_reference_refinement(tmp_path,order):
         assert max(e[0] for e in errors)<.02
         assert max(e[1] for e in errors)<.002
     (tmp_path/'thermal-errors.txt').write_text(str(errors))
+
+
+@pytest.mark.skipif(not CCX or os.name != 'posix',reason='Requires CalculiX')
+@pytest.mark.parametrize('order',[1,2])
+def test_calculix_transient_uniform_heating(tmp_path,order):
+    mesh=make_mesh(tmp_path/'mesh.zip',order)
+    registry=SolverRegistry(standard_registry()); registry.register(CalculixAdapter(CCX))
+    inputs=[binding('k','conductivity','thermal.conductivity','W/(m*K)',10,'material_region','solid'),
+            binding('rho','density','material.density','kg/m3',1000,'material_region','solid'),
+            binding('cp','specific_heat','thermal.specific_heat','J/(kg*K)',100,'material_region','solid'),
+            binding('power','power_density','thermal.power_density','W/m3',200000,'material_region','solid'),
+            {'id':'initial','port':'initial_temperature','target':{'mesh':'body','kind':'domain'},
+             'data':{'kind':'constant','quantity':'thermal.temperature','unit':'K','value':300}}]
+    definition=analysis(mesh,'transient_thermal',inputs)
+    definition['settings']={'steps':3,'time_step_s':.5}
+    result=registry.run('calculix',definition,{'body':mesh},tmp_path/'run',RunLimits())
+    assert result['status']=='completed',result
+    _,manifest,data=read_result(result['result_path'],field_ids=['temperature','heat_flux'])
+    field=next(f for f in manifest['fields'] if f['id']=='temperature')
+    assert field['axes'][1]['sample_values']==[.5,1,1.5]
+    for i in range(mesh.node_count):
+        assert data['temperature'][i*3:(i+1)*3].tolist()==pytest.approx([301,302,303],abs=1e-4)
+    assert max(map(abs,data['heat_flux']))<.05
+
+
+def thermoelastic_inputs():
+    """Uniformly heated, laterally constrained rod with free axial expansion."""
+    inputs=mechanical_inputs()[:2]+[
+        binding('conductivity','conductivity','thermal.conductivity','W/(m*K)',10,'material_region','solid'),
+        binding('expansion','thermal_expansion','thermal.expansion_coefficient','1/K',1e-5,'material_region','solid'),
+        binding('base','displacement','mechanics.displacement','m',[0,0,0],'boundary_region','support'),
+        binding('cold','temperature','thermal.temperature','K',310,'boundary_region','support'),
+        binding('hot','temperature','thermal.temperature','K',310,'boundary_region','load'),
+        {'id':'reference','port':'reference_temperature','target':{'mesh':'body','kind':'domain'},
+         'data':{'kind':'constant','quantity':'thermal.temperature','unit':'K','value':300}}]
+    for name in ('front','right','back','left'):
+        bound=binding('sliding_'+name,'displacement','mechanics.displacement','m',[0,0,0],'boundary_region',name)
+        bound['target']['components']=['x','y']
+        inputs.append(bound)
+    return inputs
+
+
+@pytest.mark.skipif(not CCX or os.name!='posix',reason='Requires CalculiX')
+@pytest.mark.parametrize('order',[1,2])
+def test_calculix_steady_thermoelastic(tmp_path,order):
+    mesh=make_mesh(tmp_path/'mesh.zip',order)
+    registry=SolverRegistry(standard_registry()); registry.register(CalculixAdapter(CCX))
+    result=registry.run('calculix',analysis(mesh,'steady_thermoelastic',thermoelastic_inputs()),{'body':mesh},tmp_path/'run',RunLimits())
+    assert result['status']=='completed',result
+    _,_,data=read_result(result['result_path'],field_ids=['temperature','displacement','stress','strain','heat_flux'])
+    assert all(v==pytest.approx(310,abs=1e-5) for v in data['temperature'])
+    for v,z in zip(data['displacement'][2::3],mesh.points[2::3]):
+        assert v==pytest.approx(z*1e-7,abs=1e-9)
+    assert all(v==pytest.approx(-200000,rel=.01) for v in data['stress'][::6])
+    assert max(abs(v) for v in data['stress'][2::6])<1000
+
+
+def rigid_dynamic_inputs():
+    return mechanical_inputs()[:2]+[
+        binding('density','density','material.density','kg/m3',1000,'material_region','solid'),
+        binding('acceleration','body_acceleration','mechanics.body_acceleration','m/s2',[0,0,2],'material_region','solid')]
+
+
+@pytest.mark.skipif(not CCX or os.name!='posix',reason='Requires CalculiX')
+@pytest.mark.parametrize('order',[1,2])
+def test_calculix_transient_mechanics_rigid_translation(tmp_path,order):
+    mesh=make_mesh(tmp_path/'mesh.zip',order)
+    registry=SolverRegistry(standard_registry()); registry.register(CalculixAdapter(CCX))
+    definition=analysis(mesh,'transient_mechanical',rigid_dynamic_inputs())
+    definition['settings']={'steps':4,'time_step_s':.001}
+    result=registry.run('calculix',definition,{'body':mesh},tmp_path/'run',RunLimits())
+    assert result['status']=='completed',result
+    _,manifest,data=read_result(result['result_path'],field_ids=['displacement','stress'])
+    field=next(f for f in manifest['fields'] if f['id']=='displacement')
+    assert field['axes'][1]['sample_values']==[.001,.002,.003,.004]
+    for i in range(mesh.node_count):
+        # Uniform rigid-body acceleration keeps every node at the same displacement.
+        actual=[data['displacement'][(i*4+j)*3+2] for j in range(4)]
+        assert actual==pytest.approx([t*t for t in (.001,.002,.003,.004)],abs=1e-7)
+    assert max(map(abs,data['stress']))<1000

@@ -41,7 +41,7 @@ async def exercise_skill(server, directory):
         solver = next(s for s in (await call('get_fem_solver_capabilities'))['solvers']
                       if s['id'] == 'calculix')
         assert solver['execution_available']
-        assert {s['id'] for s in solver['studies']} == {'static_mechanical', 'steady_thermal'}
+        assert {s['id'] for s in solver['studies']} == {'static_mechanical', 'transient_mechanical', 'steady_thermal', 'transient_thermal', 'steady_thermoelastic'}
         assert (await call('get_fem_mesh_capabilities'))['mesh_generation_available']
         assert (await call('get_fem_study_capabilities'))['execution_available']
         doc = 'FEMReference'
@@ -96,6 +96,42 @@ async def exercise_skill(server, directory):
                 assert report['convergence']['status'] == 'not_assessed'
                 await call('clear_fem_result_overlay', overlay_id=overlay['overlay_id'], document_name=doc)
                 results[family] = {'summary':summary,'report':report,'frame':receipt,'result':status['result']}
+            elmer = next(s for s in (await call('get_fem_solver_capabilities'))['solvers']
+                         if s['id']=='elmer')
+            if elmer['execution_available']:
+                reference = Path(__file__).resolve().parents[1] / 'skill/freecad-mcp-fem/references/SOLVER_DOMAINS.md'
+                analysis = json.loads(re.search(r'```json\s*(.*?)\s*```', reference.read_text(), re.S).group(1))
+                analysis['meshes'][0]['sha256'] = digest
+                for name, spec, field, component, expected in (
+                        ('electrostatic',analysis,'electric_field','z',-150000),
+                        ('elmer-mechanical',example('mechanical'),'displacement','z',-5e-6)):
+                    spec['meshes'][0]['sha256'] = digest
+                    started = await call('start_fem_analysis', solver_id='elmer', analysis=spec)
+                    run_id = started['run_id']
+                    status = await wait('get_fem_analysis_status', run_id=run_id)
+                    summary = await call('get_fem_result_summary', run_id=run_id, field_id=field, component=component)
+                    assert summary['minimum'] == pytest.approx(expected, rel=.002)
+                    manifest = await call('get_fem_result_manifest', run_id=run_id)
+                    assert manifest['backend']['id'] == 'elmer'
+                    assert all(f['domain']['sha256'] == digest for f in manifest['fields'])
+                    results[name] = {'summary':summary,'result':status['result']}
+                spec = analysis
+                spec['meshes'][0].pop('sha256')
+                study = example('study')
+                study.update(id='voltage_sweep',solver={'id':'elmer'},analysis=spec)
+                study['variables']=[{'id':'bias','type':'real','unit':'V','values':[0,300],
+                                     'target':{'kind':'analysis_constant','binding':'bias'}}]
+                metric={'id':'field','unit':'V/m','source':{'kind':'field_summary',
+                        'field_id':'electric_field','component':'magnitude','reduction':'maximum'}}
+                study['metrics']=[metric]
+                study['objectives']=[{'direction':'minimize','expression':{'metric':'field'}}]
+                started=await call('start_fem_study',study=study,document_name=doc)
+                sid=started['study_id']
+                await wait('get_fem_study_status',study_id=sid)
+                for i,expected in enumerate((0,150000)):
+                    row=await call('get_fem_study_candidate',study_id=sid,index=i)
+                    assert row['metrics'][metric['id']]['value']==pytest.approx(expected,abs=.01)
+                results['elmer-sweep']=sid
             started = await call('start_fem_study', study=example('study'), document_name=doc)
             study_id = started['study_id']
             completed = await wait('get_fem_study_status', study_id=study_id)

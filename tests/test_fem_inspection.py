@@ -41,3 +41,24 @@ def test_vector_and_complex_scalar_reductions():
     with pytest.raises(ContractError, match='explicit projection'):
         scalar_values(field, array('d', [3, 4]))
     assert scalar_values(field, array('d', [3, 4]), complex_projection='magnitude')[0].tolist() == [5]
+
+
+def test_select_sampled_axes_and_preserve_entity_order():
+    from array import array
+    from mcpfreecad.fem.inspection import select_axis_samples,summarize
+    from mcpfreecad.fem.quantities import ContractError
+    import pytest
+    field={'id':'temperature','quantity':'thermal.temperature','unit':'K','dtype':'f64le',
+           'association':'node','components':['value'],'shape':[2,3,1],
+           'axes':[{'id':'node','kind':'entity','count':2},
+                   {'id':'time','kind':'time','count':3,'unit':'s','sample_values':[.5,1,1.5]}]}
+    values=array('d',[100,101,102,200,201,202])
+    selected,data,receipt=select_axis_samples(field,values,{'time':1})
+    assert selected['shape']==[2,1] and data.tolist()==[101,201]
+    assert receipt=={'time':{'index':1,'kind':'time','value':1,'unit':'s'}}
+    result=summarize(field,values,axis_selection={'time':2})
+    assert result['minimum']==102 and result['maximum']==202
+    assert result['maximum_at']=={'node':1,'time':2}
+    assert result['axis_selection']['time']['value']==1.5
+    for bad in ({'time':3},{'node':0},{'wrong':0},{'time':True}):
+        with pytest.raises(ContractError): select_axis_samples(field,values,bad)

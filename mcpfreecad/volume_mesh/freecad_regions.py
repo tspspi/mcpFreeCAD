@@ -41,7 +41,12 @@ def validate_definitions(definitions):
         if kind == 'outer_plane' and set(spec) <= {'kind', 'direction', 'expected_faces'}:
             clean[name] = dict(kind=kind, direction=_vector(spec.get('direction'), name, direction=True),
                                expected_faces=expected)
-        elif kind == 'cylinder' and set(spec) <= {'kind', 'origin', 'direction', 'radius', 'expected_faces'}:
+        elif kind == 'plane' and set(spec) <= {'kind', 'origin', 'direction', 'expected_faces'}:
+            clean[name] = dict(kind=kind, origin=_vector(spec.get('origin'),name),
+                               direction=_vector(spec.get('direction'),name,direction=True),
+                               expected_faces=expected)
+        elif kind == 'cylinder' and set(spec) <= {'kind', 'origin', 'direction', 'radius',
+                                                   'axial_interval', 'expected_faces'}:
             radius = spec.get('radius')
             if radius is not None and (type(radius) not in (int, float)
                                        or not isfinite(radius) or radius <= 0):
@@ -51,10 +56,24 @@ def validate_definitions(definitions):
                                expected_faces=expected)
             if radius is not None:
                 clean[name]['radius'] = radius
+            interval=spec.get('axial_interval')
+            if interval is not None:
+                if (not isinstance(interval,list) or len(interval)!=2
+                        or any(type(v) not in (int,float) or not isfinite(v) for v in interval)
+                        or interval[0]>=interval[1]):
+                    raise MeshError(f'{name}: axial_interval must contain increasing finite offsets.')
+                clean[name]['axial_interval']=list(interval)
+        elif kind=='union' and set(spec)<={'kind','members','expected_faces'}:
+            members=spec.get('members')
+            if (not isinstance(members,list) or not 1<=len(members)<=16
+                    or any(not isinstance(m,dict) or m.get('kind')=='union' for m in members)):
+                raise MeshError(f'{name}: union requires 1..16 non-union selectors.')
+            checked=validate_definitions({f'member{i}':m for i,m in enumerate(members)})
+            clean[name]=dict(kind=kind,members=list(checked.values()),expected_faces=expected)
         elif kind == 'inner_shell' and set(spec) <= {'kind', 'seed', 'expected_faces'}:
             clean[name] = dict(kind=kind, seed=_vector(spec.get('seed'), name), expected_faces=expected)
         else:
-            raise MeshError(f'{name}: Use an outer_plane, cylinder or inner_shell selector with supported fields.')
+            raise MeshError(f'{name}: Use an outer_plane, plane, cylinder, inner_shell or union selector with supported fields.')
     return clean
 
 
@@ -77,7 +96,12 @@ def _match_faces(faces, spec, vector, tolerance):
         maximum = max(offset for _, offset in candidates)
         return [name for name, offset in candidates if maximum - offset <= tolerance]
     origin = vector(*spec['origin'])
+    if spec['kind']=='plane':
+        return [name for name,face in faces if type(face.Surface).__name__=='Plane'
+                and face.normalAt(0,0).dot(direction)>=1-1e-10
+                and abs((face.CenterOfMass-origin).dot(direction))<=tolerance]
     radius = spec.get('radius')
+    interval=spec.get('axial_interval')
     matches = []
     for name, face in faces:
         surface = face.Surface
@@ -87,8 +111,17 @@ def _match_faces(faces, spec, vector, tolerance):
             continue
         if (surface.Center - origin).cross(direction).Length > tolerance:
             continue
-        if radius is None or abs(radius - surface.Radius) <= tolerance:
-            matches.append(name)
+        if radius is not None and abs(radius-surface.Radius)>tolerance:
+            continue
+        if interval is not None:
+            # The entire cylindrical face must lie inside the axial interval.
+            # A single center-of-mass match would silently accept a face
+            # spanning another electrode or an insulating gap.
+            u0,_,v0,v1=face.ParameterRange
+            offsets=[(face.valueAt(u0,v)-origin).dot(direction) for v in (v0,v1)]
+            if min(offsets)<interval[0]-tolerance or max(offsets)>interval[1]+tolerance:
+                continue
+        matches.append(name)
     return matches
 
 
@@ -118,15 +151,28 @@ def resolve_regions(obj, definitions, vector):
     faces = _cad_faces(shape)
     tolerance = max(1e-7, 1e-9 * shape.BoundBox.DiagonalLength)
     resolved, issues = {}, {}
-    for name, spec in definitions.items():
-        if spec['kind'] == 'inner_shell':
-            matches = _match_shell(shape, faces, vector(*spec['seed']), tolerance)
+    def resolve(spec):
+        if spec['kind']=='union':
+            all_matches=[]
+            valid=True
+            for member in spec['members']:
+                matches,complete=resolve(member)
+                valid=valid and complete
+                all_matches.extend(matches)
+            matches=list(dict.fromkeys(all_matches))
+            return matches,valid and len(matches)==spec['expected_faces']
+        if spec['kind']=='inner_shell':
+            matches=_match_shell(shape,faces,vector(*spec['seed']),tolerance)
         else:
-            matches = _match_faces(faces, spec, vector, tolerance)
-        if len(matches) == spec['expected_faces']:
-            resolved[name] = matches
+            matches=_match_faces(faces,spec,vector,tolerance)
+        return matches,len(matches)==spec['expected_faces']
+    for name,spec in definitions.items():
+        matches,complete=resolve(spec)
+        if complete:
+            resolved[name]=matches
         else:
-            issues[name] = {'expected_faces': spec['expected_faces'], 'matches': matches}
+            issues[name]={'expected_faces':spec['expected_faces'],'matches':matches}
+            if spec['kind']=='union': issues[name]['reason']='A union member or its combined count did not match.'
     return resolved, issues
 
 
@@ -135,7 +181,7 @@ def _raise_unresolved(issues):
         name, issue = next(iter(issues.items()))
         count = len(issue['matches'])
         raise MeshError(f"FEM region {name!r} resolved to {count} faces; "
-                        f"expected {issue['expected_faces']}. Review its saved selector.")
+                        f"expected {issue['expected_faces']}. {issue.get('reason','')} Review its saved selector.")
 
 
 def saved_definitions(obj):

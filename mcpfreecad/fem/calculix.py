@@ -10,80 +10,16 @@ import re
 import shutil
 import subprocess
 
-from .adapters import InputPort, OutputPort, SolverCapabilities, StudyCapabilities
+from .adapters import SolverCapabilities
 from .contracts import RESULT_SCHEMA
 from .quantities import ContractError
 from .results import write_result
 from .solver_process import run_process
 from ..volume_mesh.export import write_calculix
-from ..volume_mesh.sweep import TET_EDGES, TET_FACES
 
 
-_MATERIAL = ('material_region',)
-_BOUNDARY = ('boundary_region',)
-_ELEMENT_TYPES = ('tet4', 'tet10')
-_MECHANICAL = StudyCapabilities('static_mechanical', _ELEMENT_TYPES, (
-    InputPort('young_modulus', 'mechanics.young_modulus', _MATERIAL, True),
-    InputPort('poisson_ratio', 'mechanics.poisson_ratio', _MATERIAL, True),
-    InputPort('displacement', 'mechanics.displacement', _BOUNDARY, True),
-    InputPort('pressure', 'mechanics.pressure', _BOUNDARY),
-    InputPort('force', 'mechanics.force', _BOUNDARY),
-), (OutputPort('displacement', 'mechanics.displacement', 'node'),
-    OutputPort('stress', 'mechanics.stress', 'integration_point'),
-    OutputPort('strain', 'mechanics.strain', 'integration_point'),
-    OutputPort('von_mises', 'mechanics.von_mises_stress', 'integration_point')))
-_THERMAL = StudyCapabilities('steady_thermal', _ELEMENT_TYPES, (
-    InputPort('conductivity', 'thermal.conductivity', _MATERIAL, True),
-    InputPort('temperature', 'thermal.temperature', _BOUNDARY, True),
-    InputPort('heat_flux', 'thermal.normal_heat_flux', _BOUNDARY),
-    InputPort('power_density', 'thermal.power_density', _MATERIAL),
-), (OutputPort('temperature', 'thermal.temperature', 'node'),
-    OutputPort('heat_flux', 'thermal.heat_flux', 'integration_point')))
-
-
-def _number(value):
-    return format(value, '.12g')
-
-
-def _sides(mesh, name):
-    if name in mesh.manifest.get('analysis_regions', {}):
-        yield from mesh.region_sides(name)
-    else:
-        pairs = mesh.boundary[name]
-        yield from zip(pairs[::2], pairs[1::2])
-
-
-def _material_properties(analysis, mesh, names):
-    regions = {name for name, _, _ in mesh.material_runs}
-    values = {region: {} for region in regions}
-    for binding in analysis['inputs']:
-        target = binding['target']
-        if target['kind'] != 'material_region' or binding['port'] not in names:
-            continue
-        properties = values[target['name']]
-        port = binding['port']
-        if port in properties:
-            raise ContractError(f'Duplicate material property {port!r} on {target["name"]!r}.')
-        properties[port] = binding['data']['value']
-    for region, properties in values.items():
-        if set(properties) != set(names):
-            raise ContractError(f'Missing material properties on {region!r}.')
-    return values
-
-
-def _face_nodes(mesh, element, side):
-    width = mesh.element_width
-    cell = mesh.elements[element * width:(element + 1) * width]
-    face = TET_FACES[side]
-    corners = tuple(cell[index] for index in face)
-    midsides = tuple(cell[4 + i] for i, (u, v) in enumerate(TET_EDGES)
-                     if u in face and v in face) if width == 10 else ()
-    return corners, midsides
-
-
-def _region_nodes(mesh, name):
-    return {node for element, side in _sides(mesh, name)
-            for group in _face_nodes(mesh, element, side) for node in group}
+from .continuum import (_MECHANICAL, _THERMAL, _TRANSIENT_THERMAL, _DYNAMIC, _THERMOELASTIC, _reference_temperature, _time_settings, _number, _sides,
+                        _material_properties, _face_nodes, _region_nodes, _integration_axis)
 
 
 def _force_weights(mesh, name):
@@ -106,14 +42,22 @@ def _force_weights(mesh, name):
 
 
 def _write_deck(path, analysis, mesh, registry):
-    mechanical = analysis['study_family'] == 'static_mechanical'
-    names = ('young_modulus', 'poisson_ratio') if mechanical else ('conductivity',)
+    thermoelastic=analysis['study_family']=='steady_thermoelastic'
+    mechanical=analysis['study_family'] in ('static_mechanical','steady_thermoelastic','transient_mechanical')
+    reference=_reference_temperature(analysis) if thermoelastic else None
+    transient = _time_settings(analysis)
+    names = ('young_modulus', 'poisson_ratio') if mechanical else (
+        ('conductivity','density','specific_heat') if transient else ('conductivity',))
+    dynamic=analysis['study_family']=='transient_mechanical'
+    if thermoelastic: names+=('conductivity','thermal_expansion')
+    if dynamic: names+=('density',)
     materials = _material_properties(analysis, mesh, names)
     mappings = write_calculix(path.parent / 'mesh.inp', mesh, mesh.boundary,
                               {'analysis_regions': mesh.manifest.get('analysis_regions', {})})
     groups = {**mappings['boundary_groups'], **mappings['analysis_regions']}
     constraints = {}
     pressures, forces, fluxes, powers = {}, {}, {}, {}
+    accelerations={}
     with path.open('w', encoding='ascii') as stream:
         stream.write(f'*INCLUDE,INPUT=mesh.inp\n*NSET,NSET=AllNodes,GENERATE\n1,{mesh.node_count},1\n'
                      f'*ELSET,ELSET=AllElements,GENERATE\n1,{mesh.manifest["elements"]["count"]},1\n')
@@ -126,18 +70,44 @@ def _write_deck(path, analysis, mesh, registry):
                     raise ContractError('Linear isotropic elasticity requires positive modulus and -1 < Poisson ratio < 0.5.')
                 modulus = registry.convert(modulus, 'Pa', 'MPa')
                 stream.write(f'*ELASTIC\n{_number(modulus)},{_number(poisson)}\n')
-            else:
+                if dynamic:
+                    density=properties['density']
+                    if density<=0: raise ContractError('Dynamic mechanics requires positive density.')
+                    stream.write(f'*DENSITY\n{_number(density*1e-12)}\n')
+            if not mechanical or thermoelastic:
                 conductivity = properties['conductivity']
                 if conductivity <= 0:
                     raise ContractError('Thermal conductivity must be positive.')
                 # W/(m K) has the same numeric scale in N, mm, s, K.
                 stream.write(f'*CONDUCTIVITY\n{_number(conductivity)}\n')
-        if mechanical:
+                if transient:
+                    density,capacity=properties['density'],properties['specific_heat']
+                    if density<=0 or capacity<=0:
+                        raise ContractError('Thermal density and heat capacity must be positive.')
+                    # kg/m3 -> tonne/mm3; J/(kg K) -> N mm/(tonne K).
+                    stream.write(f'*DENSITY\n{_number(density*1e-12)}\n'
+                                 f'*SPECIFIC HEAT\n{_number(capacity*1e6)}\n')
+            if thermoelastic:
+                stream.write(f'*EXPANSION,ZERO={_number(reference)}\n{_number(properties["thermal_expansion"])}\n')
+        if thermoelastic:
+            stream.write(f'*INITIAL CONDITIONS,TYPE=TEMPERATURE\nAllNodes,{_number(reference)}\n'
+                         '*STEP\n*COUPLED TEMPERATURE-DISPLACEMENT,STEADY STATE,SOLVER=ITERATIVE SCALING\n')
+        elif dynamic:
+            dt,steps,_=transient
+            stream.write(f'*STEP,INC={steps}\n*DYNAMIC,DIRECT,ALPHA=0,SOLVER=ITERATIVE SCALING\n'
+                         f'{_number(dt)},{_number(dt*steps)}\n')
+        elif mechanical:
             stream.write('*STEP\n*STATIC,SOLVER=ITERATIVE SCALING\n')
+        elif transient:
+            dt,steps,initial=transient
+            stream.write(f'*INITIAL CONDITIONS,TYPE=TEMPERATURE\nAllNodes,{_number(initial)}\n'
+                         f'*STEP,INC={steps}\n*HEAT TRANSFER,DIRECT,SOLVER=ITERATIVE SCALING\n'
+                         f'{_number(dt)},{_number(dt*steps)}\n')
         else:
             stream.write('*INITIAL CONDITIONS,TYPE=TEMPERATURE\nAllNodes,293.15\n'
                          '*STEP\n*HEAT TRANSFER,STEADY STATE,SOLVER=ITERATIVE SCALING\n')
-        stream.write('*BOUNDARY\n')
+        if any(b['port'] in ('displacement','temperature') for b in analysis['inputs']):
+            stream.write('*BOUNDARY\n')
         for binding in analysis['inputs']:
             port = binding['port']
             target = binding['target']
@@ -174,13 +144,22 @@ def _write_deck(path, analysis, mesh, registry):
                     for dof, component in enumerate(value, 1):
                         key = node, dof
                         forces[key] = forces.get(key, 0.) + component * weight
+            elif port=='body_acceleration':
+                element_set=mappings['material_regions'][name]
+                total=accelerations.setdefault(element_set,[0.,0.,0.])
+                for i,v in enumerate(value): total[i]+=v
             elif port == 'power_density':
                 element_set = mappings['material_regions'][name]
                 powers[element_set] = powers.get(element_set, 0.) + value * 1e-6
-        if pressures:
+        if pressures or accelerations:
             stream.write('*DLOAD\n')
             for (element, side), value in sorted(pressures.items()):
                 stream.write(f'{element + 1},P{side + 1},{_number(value)}\n')
+            for element_set,value in sorted(accelerations.items()):
+                magnitude=hypot(*value)
+                if magnitude:
+                    direction=','.join(_number(v/magnitude) for v in value)
+                    stream.write(f'{element_set},GRAV,{_number(magnitude*1000)},{direction}\n')
         if forces:
             stream.write('*CLOAD\n')
             for (node, dof), value in sorted(forces.items()):
@@ -192,10 +171,10 @@ def _write_deck(path, analysis, mesh, registry):
                 stream.write(f'{element + 1},S{side + 1},{_number(value)}\n')
             for element_set, value in sorted(powers.items()):
                 stream.write(f'{element_set},BF,{_number(value)}\n')
-        stream.write('*NODE PRINT,NSET=AllNodes\n')
-        stream.write('U\n' if mechanical else 'NT\n')
-        stream.write('*EL PRINT,ELSET=AllElements\n')
-        stream.write('S,E\n' if mechanical else 'HFL\n')
+        stream.write('*NODE PRINT,NSET=AllNodes,FREQUENCY=1\n')
+        stream.write('U,NT\n' if thermoelastic else ('U\n' if mechanical else 'NT\n'))
+        stream.write('*EL PRINT,ELSET=AllElements,FREQUENCY=1\n')
+        stream.write('S,E,HFL\n' if thermoelastic else ('S,E\n' if mechanical else 'HFL\n'))
         stream.write('*END STEP\n')
 
 
@@ -230,17 +209,6 @@ def _read_nodal(path, mesh, mechanical):
     if 0 in seen:
         raise ContractError('CalculiX did not return every required nodal result.')
     return values
-
-
-def _integration_axis(mesh):
-    if mesh.element_width == 4:
-        coordinates = [[.25, .25, .25, .25]]
-    else:
-        a, b = .585410196624968, .138196601125011
-        coordinates = [[a if corner == point else b for corner in range(4)] for point in range(4)]
-    return {'id': 'integration_point', 'kind': 'quadrature', 'count': len(coordinates),
-            'reference_coordinates': 'tetrahedral_barycentric', 'coordinates': coordinates,
-            'weights': [1 / (6 * len(coordinates))] * len(coordinates)}
 
 
 def _read_element(path, mesh, prefix, width, scale):
@@ -323,9 +291,100 @@ def _result_fields(directory, mesh_id, mesh, registry, mechanical):
     return fields, data
 
 
+def _sampled_series(directory,mesh_id,mesh,registry,transient,cancelled,mechanical):
+    """Import complete fixed-increment nodal and quadrature output blocks."""
+    dt,steps,_=transient
+    times=[dt*i for i in range(1,steps+1)]
+    points=_integration_axis(mesh)['count']
+    cells=mesh.manifest['elements']['count']
+    # field ID, DAT label, quantity, association, components, SI scale
+    specs=(('displacement','displacements','mechanics.displacement','node',3,.001),
+           ('stress','stresses','mechanics.stress','integration_point',6,1e6),
+           ('strain','strains','mechanics.strain','integration_point',6,1.)) if mechanical else (
+           ('temperature','temperatures','thermal.temperature','node',1,1.),
+           ('heat_flux','heat flux','thermal.heat_flux','integration_point',3,1000.))
+    data={};masks={};found={}
+    for name,_,_,association,width,_ in specs:
+        count=mesh.node_count if association=='node' else cells*points
+        data[name]=array('d',[0])*(count*steps*width)
+        masks[name]=[bytearray(count) for _ in times]
+        found[name]=set()
+    active=None
+    time_index=None
+    with (directory/'analysis.dat').open(encoding='ascii') as stream:
+        for line in stream:
+            if cancelled and cancelled():
+                raise ContractError('CalculiX transient result import cancelled.')
+            stripped=line.strip()
+            if not stripped: continue
+            lower=stripped.lower()
+            header=next((spec for spec in specs if lower.startswith(spec[1]) and
+                         ('for set allnodes' if spec[3]=='node' else 'for set allelements') in lower),None)
+            if header:
+                active=header
+                name=active[0]
+                match=re.search(r'and time\s+([+\-0-9.eEdD]+)',stripped,re.I)
+                if not match: raise ContractError('CalculiX transient block lacks time.')
+                time=float(match.group(1).replace('D','E'))
+                indexes=[i for i,x in enumerate(times) if abs(x-time)<=max(1e-12,abs(x)*1e-7)]
+                if len(indexes)!=1 or indexes[0] in found[name]:
+                    raise ContractError('Unexpected or repeated CalculiX transient time.')
+                time_index=indexes[0]; found[name].add(time_index)
+                continue
+            if active is None: continue
+            fields=stripped.split()
+            if not fields[0].isdigit():
+                active=None
+                continue
+            name,_,_,association,width,scale=active
+            entity=int(fields[0])-1
+            if association=='node':
+                if len(fields)!=width+1 or not 0<=entity<mesh.node_count:
+                    raise ContractError('Invalid transient nodal row.')
+                mask_index=entity
+                offset=(entity*steps+time_index)*width
+                value_start=1
+            else:
+                if len(fields)!=width+2 or not fields[1].isdigit():
+                    raise ContractError('Invalid transient element row.')
+                point=int(fields[1])-1
+                if not 0<=entity<cells or not 0<=point<points:
+                    raise ContractError('Invalid transient element index.')
+                mask_index=entity*points+point
+                offset=((entity*steps+time_index)*points+point)*width
+                value_start=2
+            values=[float(v.replace('D','E'))*scale for v in fields[value_start:]]
+            if masks[name][time_index][mask_index] or not all(isfinite(v) for v in values):
+                raise ContractError('Duplicate or nonfinite CalculiX transient field row.')
+            masks[name][time_index][mask_index]=1
+            data[name][offset:offset+width]=array('d',values)
+    if any(len(found[name])!=steps or any(0 in mask for mask in masks[name]) for name in masks):
+        raise ContractError('CalculiX transient output omitted required samples.')
+    if mechanical:
+        equivalent=array('d')
+        stress=data['stress']
+        for i in range(0,len(stress),6):
+            xx,yy,zz,xy,xz,yz=stress[i:i+6]
+            equivalent.append(hypot((xx-yy)/2**.5,(yy-zz)/2**.5,(zz-xx)/2**.5,
+                                     3**.5*xy,3**.5*xz,3**.5*yz))
+        data['von_mises']=equivalent
+        specs+=(('von_mises','','mechanics.von_mises_stress','integration_point',1,1.),)
+    domain={'kind':'mesh','id':mesh_id,'sha256':mesh.sha256}
+    time_axis={'id':'time','kind':'time','unit':'s','count':steps,'sample_values':times}
+    descriptors=[]
+    for name,_,quantity,association,width,_ in specs:
+        axes=[{'id':'node','kind':'entity','count':mesh.node_count},time_axis] if association=='node' else [
+              {'id':'element','kind':'entity','count':cells},time_axis,_integration_axis(mesh)]
+        q=registry.quantity(quantity)
+        descriptors.append({'id':name,'quantity':quantity,'unit':q.unit,'frame':'document_world',
+                            'association':association,'domain':domain,'components':list(q.components),'dtype':'f64le',
+                            'axes':axes,'shape':[a['count'] for a in axes]+[width]})
+    return descriptors,data
+
+
 class CalculixAdapter:
     def __init__(self, executable='ccx'):
-        found = shutil.which(os.fspath(executable))
+        found = shutil.which(os.fspath(executable)) if executable else None
         self.executable = str(Path(found).resolve()) if found else None
         self.version = 'unknown'
         if self.executable:
@@ -341,13 +400,12 @@ class CalculixAdapter:
     def capabilities(self):
         ready = bool(self.executable and os.name == 'posix' and shutil.which('python3'))
         return SolverCapabilities('calculix', self.version, '1', bool(self.executable), ready,
-                                  (_MECHANICAL, _THERMAL))
+                                  (_MECHANICAL, _DYNAMIC, _THERMAL, _TRANSIENT_THERMAL, _THERMOELASTIC))
 
     def run(self, analysis, meshes, directory, registry, limits, *, cancelled=None):
         if len(meshes) != 1:
             raise ContractError('The initial CalculiX adapter requires one volume mesh.')
-        if analysis.get('settings'):
-            raise ContractError('The initial CalculiX adapter has no optional solve settings.')
+        transient=_time_settings(analysis)
         mesh_id, mesh = next(iter(meshes.items()))
         directory = Path(directory).resolve()
         directory.mkdir(parents=True, exist_ok=False)
@@ -356,14 +414,16 @@ class CalculixAdapter:
         _write_deck(directory / 'analysis.inp', analysis, mesh, registry)
         receipt = run_process([self.executable, 'analysis'], directory, limits, cancelled=cancelled)
         fields, values = [], {}
-        mechanical = analysis['study_family'] == 'static_mechanical'
+        thermoelastic=analysis['study_family']=='steady_thermoelastic'
+        mechanical=analysis['study_family'] in ('static_mechanical','steady_thermoelastic','transient_mechanical')
         result_budget = limits.file_mib * 1024 * 1024
         if receipt['status'] == 'completed':
             try:
                 samples = mesh.manifest['elements']['count'] * _integration_axis(mesh)['count']
                 expected_bytes = 8 * (mesh.node_count * (3 if mechanical else 1)
                                       + samples * (13 if mechanical else 3))
-                if expected_bytes > result_budget:
+                if thermoelastic: expected_bytes+=8*(mesh.node_count+samples*3)
+                if expected_bytes * (transient[1] if transient else 1) > result_budget:
                     raise ContractError('Calculated result fields exceed the result byte budget.')
                 with (directory / 'solver.log').open('r', encoding='utf-8', errors='replace') as log:
                     finished = False
@@ -373,9 +433,16 @@ class CalculixAdapter:
                         finished |= 'Job finished' in line
                 if not finished:
                     raise ContractError('CalculiX did not report successful completion.')
-                fields, values = _result_fields(directory, mesh_id, mesh, registry, mechanical)
+                if transient:
+                    fields,values=_sampled_series(directory,mesh_id,mesh,registry,transient,cancelled,mechanical)
+                else:
+                    fields, values = _result_fields(directory, mesh_id, mesh, registry, mechanical)
+                    if thermoelastic:
+                        thermal_fields,thermal_values=_result_fields(directory,mesh_id,mesh,registry,False)
+                        fields.extend(thermal_fields); values.update(thermal_values)
             except (OSError, ValueError) as error:
-                receipt.update(status='failed', reason=str(error))
+                receipt.update(status='cancelled' if cancelled and cancelled() else 'failed', reason=str(error))
+                fields, values = [], {}
         manifest = {'schema': RESULT_SCHEMA, 'id': analysis['id'],
                     'analysis_sha256': sha256(content).hexdigest(),
                     'backend': {'id': 'calculix', 'version': self.version, 'adapter_revision': '1'},

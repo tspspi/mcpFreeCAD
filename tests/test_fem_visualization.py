@@ -87,3 +87,26 @@ def test_vector_glyphs_preserve_direction_and_fixed_scale():
     glyphs, metadata = prepare_vectors(mesh, quadrature, array('d',[1,0,0, -1,0,0]), points)
     assert glyphs == [((.25,.25,.25), (-1.,0.,0.))]
     assert metadata['reference_magnitude'] == .5
+
+
+def test_modal_display_is_illustrative_and_preserves_native_geometry(tmp_path):
+    mesh=SimpleNamespace(sha256='a'*64,node_count=4,points=array('d',[0,0,0,1,0,0,0,1,0,0,0,1]),
+                         manifest={'elements':{'count':1}})
+    mode={'id':'mode_shape','quantity':'mechanics.mode_shape','unit':'1','frame':'document_world',
+          'association':'node','domain':{'kind':'mesh','id':'body','sha256':mesh.sha256},
+          'components':['x','y','z'],'dtype':'f64le','shape':[4,3],
+          'axes':[{'id':'node','kind':'entity','count':4}]}
+    fields={'mode_shape':mode}
+    values={'mode_shape':array('d',[0,0,0,0,0,0,0,0,0,0,0,1])}
+    manifest={'schema':RESULT_SCHEMA,'id':'mode','analysis_sha256':'b'*64,
+              'backend':{'id':'test','version':'1','adapter_revision':'1'},'status':'completed','fields':[mode]}
+    path=tmp_path/'mode.zip'
+    write_result(path,manifest,values,standard_registry())
+    _,manifest,values=read_result(path,field_ids=['mode_shape'])
+    fields={f['id']:f for f in manifest['fields']}
+    points,scalars,metadata=prepare_overlay(mesh,manifest,fields,values,'mode_shape',mode_amplitude_mm=2)
+    assert points[-1]==3 and mesh.points[-1]==1
+    assert scalars[-1]==1 and metadata['display_unit']=='1'
+    assert metadata['modal_deformation']=='illustrative_not_physical'
+    with pytest.raises(ContractError,match='either'):
+        prepare_overlay(mesh,manifest,fields,values,'mode_shape',mode_amplitude_mm=2,deformation_scale=1)

@@ -177,6 +177,7 @@ async def _exercise(server, state, directory):
             check.unlink()
             assert native['maximum_z'] == pytest.approx(1.)
             assert native['faces'] == overlay['slice']['triangle_count']
+            assert native['backface_culling'] is False
             assert native['elements'] == 0
             result = await client.call_tool('capture_fem_result_overlay', {'overlay_id':overlay_id,
                 'orientation':'top', 'width':900, 'height':700})
@@ -185,6 +186,22 @@ async def _exercise(server, state, directory):
             assert frame['camera']['orientation'][3] == pytest.approx(0., abs=1e-5)
             image, = (block for block in result.content if block.type == 'image')
             (directory/f'{field}-slice.png').write_bytes(base64.b64decode(image.data, validate=True))
+            opposite=await client.call_tool('capture_fem_result_overlay',{'overlay_id':overlay_id,
+                'orientation':'bottom','width':900,'height':700})
+            opposite_image,=(block for block in opposite.content if block.type=='image')
+            opposite_data=base64.b64decode(opposite_image.data,validate=True)
+            (directory/f'{field}-slice-opposite.png').write_bytes(opposite_data)
+            # A blank camera-facing field must never pass visual qualification.
+            try:
+                from PIL import Image
+                from io import BytesIO
+                for encoded in (base64.b64decode(image.data,validate=True),opposite_data):
+                    picture=Image.open(BytesIO(encoded)).convert('RGB')
+                    body=picture.crop((0,0,picture.width,picture.height-120))
+                    assert sum(1 for r,g,b in body.getdata() if max(r,g,b)-min(r,g,b)>25)>1000
+            except ImportError:
+                pass
+
             assert (await call('clear_fem_result_overlay', overlay_id=overlay_id))['cleared']
 
 

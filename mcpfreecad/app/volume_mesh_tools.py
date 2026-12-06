@@ -29,7 +29,8 @@ def register_volume_mesh_tools(server, checked_call, key_config):
     @tool(description=(
         'Save named FEM boundary regions on one CAD object. Replaces its previous definitions. '
         'Use outer_plane with a direction, cylinder with an axis origin, direction and optional radius, '
-        'or inner_shell with a seed inside an enclosed cavity. Selectors use object-local millimetres. '
+        'plane with origin and outward direction, inner_shell with a seed inside an enclosed cavity, or union of selectors. '
+        'Cylinders accept axial_interval in millimetres along the direction from origin. Selectors use object-local millimetres. '
         'Set expected_faces when a region intentionally spans more than one CAD face.'))
     def set_fem_mesh_regions(object_name: str, definitions: dict[str, dict],
                              document_name: Optional[str] = None, ctx: Context = None):
@@ -43,7 +44,7 @@ def register_volume_mesh_tools(server, checked_call, key_config):
     @tool(description=(
         'Generate a tetrahedral FEM mesh for a straight extrusion including through-holes, '
         'a stack of extrusion regions with a common cross-section, full single-face revolutions, '
-        'small planar solids or blind pockets, '
+        'coaxial stepped cylindrical solids, small planar solids or blind pockets, '
         'star-shaped solids, and supported partitioned solids such as a torus or a box with disjoint cavities. '
         'Order 1 produces tet4 and order 2 produces tet10. Lengths are in mm. '
         'Set size for cross-section or shell edges and layer_size for axial, angular chord, or radial layer spacing. '

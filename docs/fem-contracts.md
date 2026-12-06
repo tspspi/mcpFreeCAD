@@ -36,9 +36,9 @@ Binary members use little-endian IEEE 754 `f32le`, `f64le`, `c64le` or `c128le`.
 
 `write_result` writes packed Python arrays to an atomic ZIP artifact and returns its digest. `read_result` validates manifest and member sizes before allocation and reads only explicitly selected fields. Its return value contains the artifact digest, manifest and selected packed arrays. It verifies the selected members' data digests. Pass an expected archive SHA-256 when reading an artifact from another process. The byte budget applies to the declared decoded artifact data, including metadata.
 
-## Headless CalculiX adapter
+## Headless solver adapters
 
-`SolverRegistry` accepts adapters with a capability descriptor and execution implementation. The registry verifies that an analysis refers to a supported study family, input quantity, target, representation, resolved mesh identity and existing CAD region before dispatching it. The CalculiX adapter supports one native tet4 or tet10 volume mesh, including a multi-material stack.
+`SolverRegistry` accepts adapters with a capability descriptor and execution implementation. The registry verifies that an analysis refers to a supported study family, input quantity, target, representation, resolved mesh identity and existing CAD region before dispatching it. Both adapters support one native volume mesh, including multi-material regions. See [solver domain guide](fem-solvers.md) for per-study element orders and typed settings. The following are the original common stationary models.
 
 | Study family | Required input ports | Optional input ports | Result fields |
 | --- | --- | --- | --- |
@@ -469,8 +469,7 @@ initial state, convergence/budget and backend requirements; their
 execution remains unavailable until appropriate operators and solver
 capabilities are registered. Discover current solver capabilities and
 coupling availability through `get_fem_coupling_capabilities`.
-CalculiX currently executes its qualified stationary mechanical and
-thermal studies; typed cross-physics field inputs are not advertised.
+The available CalculiX and Elmer models are described in the solver domain guide. Typed cross-physics field inputs are not currently advertised by these external adapters.
 
 A parameterized Python shape must restore its implementation proxy when
 the independent study worker opens the snapshot. If the proxy is absent,

@@ -220,7 +220,7 @@ def _create(params,spec,app,on_cad_thread,get_document,source=None,gui=None):
         request={'specification':spec,'snapshot_bytes':snapshot_size,
                  'params':{'library_root':str(Path(params['library_root']).expanduser().resolve()),
                            'mesh_owner':params['mesh_owner']},
-                 'solver_executable':on_cad_thread(lambda:bridge._executable(app))}
+                 'solver_executable':on_cad_thread(lambda:bridge._solver_executables(app))}
         if visualization is not None:
             request['visualization']=visualization
         _atomic_json(directory/'request.json',request)

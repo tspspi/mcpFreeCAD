@@ -10,8 +10,9 @@ from uuid import uuid4
 
 from .adapters import SolverRegistry
 from .calculix import CalculixAdapter
+from .elmer import ElmerAdapter
 from .contracts import identifier, object_record, validate_analysis
-from .inspection import field_descriptor, summarize
+from .inspection import field_descriptor, summarize, select_display_axes
 from .quantities import ContractError, standard_registry
 from .results import read_result, read_result_auxiliary
 from .solver_process import RunLimits
@@ -44,9 +45,21 @@ def _executable(app):
             else preferences.GetString('ccxBinaryPath', ''))
 
 
+def _solver_executables(app):
+    preferences = app.ParamGet('User parameter:BaseApp/Preferences/Mod/Fem/Elmer')
+    elmer = ('ElmerSolver' if preferences.GetBool('UseStandardElmerLocation', True)
+             else preferences.GetString('elmerBinaryPath', ''))
+    return {'calculix': _executable(app), 'elmer': elmer}
+
+
 def _registry(executable):
     registry = SolverRegistry(standard_registry())
-    registry.register(CalculixAdapter(executable))
+    # Older persistent studies recorded just the CalculiX executable.
+    if isinstance(executable, str):
+        registry.register(CalculixAdapter(executable))
+    else:
+        registry.register(CalculixAdapter(executable['calculix']))
+        registry.register(ElmerAdapter(executable['elmer']))
     return registry
 
 
@@ -188,7 +201,8 @@ def _report(directory, path, result, params):
             mesh_hash = field['domain']['sha256']
             mesh = read_native(mesh_directory / (mesh_hash+'.zip'), expected_sha256=mesh_hash)
         summaries.append(summarize(field, values, component=request.get('component'),
-            complex_projection=request.get('complex_projection'), mesh=mesh, region=region))
+            complex_projection=request.get('complex_projection'), mesh=mesh, region=region,
+            axis_selection=request.get('axis_selection')))
     frame_ids = params.get('frame_ids') or []
     if not isinstance(frame_ids, list) or len(frame_ids) > 64:
         raise ContractError('Report accepts up to 64 frame references.')
@@ -226,13 +240,13 @@ def execute(command, params, app, dispatcher, get_document=None, gui=None):
         return response
     if command == 'get_fem_coupling_capabilities':
         from .coupling import CouplingOperators
-        solvers=_registry(on_cad_thread(lambda:_executable(app))).discover()
+        solvers=_registry(on_cad_thread(lambda:_solver_executables(app))).discover()
         return {**CouplingOperators().capabilities(),'solvers':solvers,
                 'field_coupled_solver_available':any(
                     solver['execution_available'] and 'field' in port['representations']
                     for solver in solvers for study in solver['studies'] for port in study['inputs'])}
     if command in ('get_fem_solver_capabilities', 'start_fem_analysis'):
-        executable = on_cad_thread(lambda: _executable(app))
+        executable = on_cad_thread(lambda: _solver_executables(app))
         if command == 'get_fem_solver_capabilities':
             return {'solvers': _registry(executable).discover()}
         return _start(params, executable)
@@ -307,9 +321,12 @@ def execute(command, params, app, dispatcher, get_document=None, gui=None):
         selected = [field_id]
         if scale and field_id != 'displacement':
             selected.append('displacement')
+        amplitude=params.get('mode_amplitude_mm')
+        if amplitude is not None and field_id!='mode_shape': selected.append('mode_shape')
         _, manifest, values = read_result(path, field_ids=selected, expected_sha256=result['sha256'],
                                           max_bytes=result['max_decoded_bytes'])
         fields = {field['id']: field for field in manifest['fields']}
+        fields,values,axis_receipt=select_display_axes(fields,values,selected,params.get('axis_selection'))
         domain = fields[field_id]['domain']
         if domain.get('kind') != 'mesh':
             raise ContractError('FEM overlay requires a mesh-associated field.')
@@ -319,7 +336,8 @@ def execute(command, params, app, dispatcher, get_document=None, gui=None):
         points, scalars, metadata = prepare_overlay(mesh, manifest, fields, values, field_id,
             component=params.get('component'), display_unit=params.get('display_unit'),
             complex_projection=params.get('complex_projection'), value_range=params.get('value_range'),
-            deformation_scale=scale)
+            deformation_scale=scale,mode_amplitude_mm=amplitude)
+        if axis_receipt: metadata['axis_selection']=axis_receipt
         if command == 'create_fem_result_slice':
             if params.get('show_vectors') or params.get('vector_only'):
                 raise ContractError('Slice visualization currently supports scalar contours.')
@@ -367,7 +385,7 @@ def execute(command, params, app, dispatcher, get_document=None, gui=None):
                 mesh_hash = field['domain']['sha256']
                 mesh = read_native(mesh_directory / (mesh_hash + '.zip'), expected_sha256=mesh_hash)
             return summarize(field, values, component=params.get('component'), mesh=mesh, region=region,
-                             complex_projection=params.get('complex_projection'))
+                             complex_projection=params.get('complex_projection'),axis_selection=params.get('axis_selection'))
     if command == 'read_fem_result_chunk':
         index = params.get('chunk_index')
         if type(index) is not int or not 0 <= index < result['chunk_count']:

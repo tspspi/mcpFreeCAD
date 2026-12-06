@@ -22,9 +22,9 @@ Discover arguments through MCP `tools/list`; the following is the functional ind
 | `get_fem_analysis_status` | Poll the run and obtain terminal diagnostics and result receipt |
 | `cancel_fem_analysis` | Request cancellation of a run |
 
-The target FreeCAD process locates CalculiX via its FEM preferences. Standard location searches `PATH` for `ccx`; a custom location uses the configured `ccxBinaryPath`. The adapter reports executable detection and readiness separately. Execution currently uses POSIX process resource limits and requires `python3`. Call discovery first, select `solver_id="calculix"` explicitly, and use the advertised study IDs (`static_mechanical`, `steady_thermal`). An unavailable or incompatible solver causes a failed run with diagnostics; there is no implicit fallback.
+The target FreeCAD process locates CalculiX and Elmer via its FEM preferences. Standard location searches `PATH` for `ccx` or `ElmerSolver`; custom locations use the respective configured executable. Detection and execution readiness are separate. Execution currently uses POSIX process resource limits and requires `python3`. Call discovery first and pass the chosen `solver_id` explicitly. An unavailable or incompatible solver causes a diagnostic failure; there is no implicit fallback.
 
-Mesh discovery may also detect Elmer, whose execution adapter is pending. Sequential graph and time-stepping execution are standalone runtime features; the MCP coupling tool provides discovery only.
+See [the solver domain guide](fem-solvers.md) for the qualified study families, settings, boundary conventions and limitations. Sequential graph and time-stepping execution are standalone runtime features; the MCP coupling tool provides discovery only.
 
 ## Result retrieval and reporting
 

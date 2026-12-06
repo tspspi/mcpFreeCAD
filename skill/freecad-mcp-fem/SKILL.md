@@ -1,6 +1,6 @@
 ---
 name: freecad-mcp-fem
-description: Create, mesh, solve, and inspect FEM analyses in FreeCAD through the mcpfreecad MCP server. Use for structural, thermal, and later multiphysics workflows when solver-backed analysis is needed, with iterative revalidation until analysis expectations are satisfied. Do not use for pure CAD or CAM tasks.
+description: Create, mesh, solve, and inspect FEM analyses in FreeCAD through the mcpfreecad MCP server. Use for structural, thermal, electrostatic, electromagnetic, acoustic, flow and transport workflows when solver-backed analysis is needed, with iterative revalidation until analysis expectations are satisfied. Do not use for pure CAD or CAM tasks.
 ---
 
 # FreeCAD MCP FEM
@@ -18,7 +18,7 @@ Read [the MCP execution recipe](references/MCP_EXECUTION.md) for exact tool call
 5. Use `get_fem_result_manifest` and `get_fem_result_summary` to obtain original numerical samples and units. Compare relevant values on independently refined meshes. Use overlays and inline MCP images for visual review when a GUI is available.
 6. For repeated simulations, use `start_fem_study` with editable CAD properties or load constants, explicit objectives and constraints, and bounded candidate counts. Inspect every failed or unconverged candidate and independently reproduce the selected result. Enable study frames only when the target GUI and snapshot permission are available.
 
-The current CalculiX adapter supports stationary linear mechanical and steady thermal studies. Choose only advertised physical models; coupled graph execution and time stepping currently require the standalone runtime, and transient or nonlinear physics must not be assumed available.
+Read [solver selection and domain recipes](references/SOLVER_DOMAINS.md) before choosing physics, boundary conditions or transient/modal settings. CalculiX and Elmer are optional execution backends. Choose only advertised study families and ports. Coupled graph execution and inter-solver time stepping require the standalone runtime; an adapter-native transient study can be executed directly through MCP.
 
 ## Validation invariant
 

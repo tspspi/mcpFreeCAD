@@ -38,3 +38,15 @@ def test_retain_exact_geometry_budget_and_identity(tmp_path):
     assert (directory/(digest+'.brep')).read_bytes()==data
     with pytest.raises(MeshError,match='identity'):
         retain_geometry(source,directory,'0'*64,len(data))
+
+
+def test_slice_and_sampled_study_frame_options():
+    from mcpfreecad.fem.study_frames import validate_visualization
+    from mcpfreecad.fem.quantities import ContractError
+    import pytest
+    config={'kind':'fem','field_id':'electric_field','component':'magnitude',
+            'plane':{'origin_mm':[0,0,0],'normal':[0,1,0]},
+            'axis_selection':{'time':1},'max_triangles':1000}
+    assert validate_visualization(config)['plane']==config['plane']
+    with pytest.raises(ContractError): validate_visualization({**config,'axis_selection':{'time':-1}})
+    with pytest.raises(ContractError): validate_visualization({**config,'plane':{'origin_mm':[0,0,0],'normal':[0,0,0]}})

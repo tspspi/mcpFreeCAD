@@ -18,6 +18,8 @@ from .contracts import identifier
 from .quantities import ContractError, standard_registry
 from .results import read_result
 from .studies import _atomic_json
+from .inspection import select_display_axes
+from .slices import _plane, prepare_slice
 from .visualization import (apply_camera, camera_state, capture_overlay, create_overlay,
                             prepare_overlay, _camera_description)
 from ..volume_mesh.handoff import read_native
@@ -35,7 +37,7 @@ def validate_visualization(record):
         raise ContractError('Choose CAD or FEM study frame visualization.')
     allowed={'kind','width','height','orientation','camera','field_id','component','display_unit',
              'value_range','deformation_scale','complex_projection','wireframe','candidate_indices',
-             'max_frames','timeout_seconds','max_bytes'}
+             'max_frames','timeout_seconds','max_bytes','axis_selection','plane','max_triangles','mode_amplitude_mm'}
     if set(record)-allowed:
         raise ContractError('Unknown study visualization option.')
     config=dict(record)
@@ -59,11 +61,26 @@ def validate_visualization(record):
         if type(scale) not in (int,float) or not isfinite(scale):
             raise ContractError('Deformation scale must be finite.')
         config['deformation_scale']=scale
+        amplitude=config.get('mode_amplitude_mm')
+        if amplitude is not None and (type(amplitude) not in (int,float) or not isfinite(amplitude) or scale):
+            raise ContractError('Choose finite mode amplitude or displacement scale.')
+
+        selection=config.get('axis_selection')
+        if selection is not None and (not isinstance(selection,dict) or any(
+                not isinstance(k,str) or type(v) is not int or v<0 for k,v in selection.items())):
+            raise ContractError('Frame axis selection requires nonnegative integer indices.')
+        if 'plane' in config:
+            _plane(config['plane'])
+            count=config.get('max_triangles',200000)
+            if type(count) is not int or not 1<=count<=1000000:
+                raise ContractError('Frame slice triangle limit is outside its budget.')
+        elif 'max_triangles' in config:
+            raise ContractError('A triangle budget requires a frame slice plane.')
         limits=config.get('value_range')
         if limits is not None and (not isinstance(limits,list) or len(limits)!=2
                 or any(type(v) not in (int,float) or not isfinite(v) for v in limits) or limits[0]>limits[1]):
             raise ContractError('Color range must contain two ordered finite values.')
-    elif any(k in config for k in ('field_id','component','display_unit','value_range','deformation_scale','complex_projection')):
+    elif any(k in config for k in ('field_id','component','display_unit','value_range','deformation_scale','complex_projection','axis_selection','plane','max_triangles','mode_amplitude_mm')):
         raise ContractError('CAD-only frames cannot select a numerical field.')
     if type(config.get('wireframe',False)) is not bool:
         raise ContractError('Wireframe selection must be boolean.')
@@ -92,9 +109,11 @@ def _result_display(row,config,params,value_range=None):
     selected=[field_id]
     if config['deformation_scale'] and field_id!='displacement':
         selected.append('displacement')
+    if config.get('mode_amplitude_mm') is not None and field_id!='mode_shape': selected.append('mode_shape')
     _,manifest,values=read_result(path,field_ids=selected,expected_sha256=receipt['sha256'],
                                   max_bytes=receipt['max_decoded_bytes'])
     fields={f['id']:f for f in manifest['fields']}
+    fields,values,axis_receipt=select_display_axes(fields,values,selected,config.get('axis_selection'))
     domain=fields[field_id]['domain']
     mesh_hash=row['mesh']['artifacts']['native']['sha256']
     if domain.get('kind')!='mesh' or domain.get('sha256')!=mesh_hash:
@@ -104,7 +123,11 @@ def _result_display(row,config,params,value_range=None):
     points,scalars,metadata=prepare_overlay(mesh,manifest,fields,values,field_id,
         component=config.get('component'),display_unit=config.get('display_unit'),
         complex_projection=config.get('complex_projection'),value_range=value_range,
-        deformation_scale=config['deformation_scale'])
+        deformation_scale=config['deformation_scale'],mode_amplitude_mm=config.get('mode_amplitude_mm'))
+    if axis_receipt: metadata['axis_selection']=axis_receipt
+    if 'plane' in config:
+        mesh,points,scalars,metadata=prepare_slice(mesh,points,scalars,metadata,config['plane'],
+                                                  max_triangles=config.get('max_triangles',200000))
     return mesh,points,scalars,metadata
 
 
